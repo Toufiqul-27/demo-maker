@@ -1,0 +1,44 @@
+name: GitHub Actions security analysis
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/**'
+  pull_request:
+    paths:
+      - '.github/**'
+  schedule:
+    - cron: '17 13 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: Run zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # check out the workflows
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@bd12b495c90993a4301c73398142281a61499af3 # v0.9.0
+        with:
+          # Fail the job on a finding, in place of a code scanning alert.
+          advanced-security: false
+          # By default zizmor warns on a file it cannot parse and skips it, so a
+          # broken workflow would pass unread.
+          strict-collection: true
+          # The strictest persona. Silence a false finding on its line with
+          # `# zizmor: ignore[<rule>]`, not by a weaker persona.
+          persona: auditor

@@ -1,0 +1,749 @@
+:root {
+	--bg: #0e1014;
+	--panel: #171a21;
+	--panel-2: #1f232c;
+	--line: #2a2f3a;
+	--text: #e7e9ee;
+	--muted: #9aa1ad;
+	--accent: #ffb020;
+	--unchanged: #6b7280;
+	--explained: #4c8dff;
+	--unexplained: #ff6b4a;
+	--new: #35c47a;
+	--removed: #c05a7a;
+	/* A frame is at most this tall, so a clip and its controls fit the window together. */
+	--frame-max: max(200px, calc(100dvh - 160px));
+	color-scheme: dark;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font:
+		14px/1.45 ui-sans-serif,
+		system-ui,
+		-apple-system,
+		'Segoe UI',
+		sans-serif;
+}
+
+#app {
+	max-width: 2400px;
+	margin: 0 auto;
+	padding: 12px 12px 48px;
+}
+
+@media (min-width: 640px) {
+	#app {
+		padding: 20px 24px 64px;
+	}
+}
+
+.top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 12px 24px;
+	margin-bottom: 12px;
+}
+
+h1 {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+}
+
+.sub {
+	margin: 2px 0 0;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.verdict {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.chip a {
+	display: inline-block;
+	padding: 3px 10px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	color: var(--text);
+	font-size: 12px;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.chip a::before {
+	content: '';
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	margin-right: 6px;
+	border-radius: 50%;
+	background: var(--dot, var(--unchanged));
+	vertical-align: 1px;
+}
+
+.unchanged {
+	--dot: var(--unchanged);
+}
+.explained {
+	--dot: var(--explained);
+}
+.unexplained {
+	--dot: var(--unexplained);
+}
+.new {
+	--dot: var(--new);
+}
+.removed {
+	--dot: var(--removed);
+}
+.single {
+	--dot: var(--accent);
+}
+.unreached {
+	--dot: var(--unexplained);
+}
+
+.notices:empty {
+	display: none;
+}
+
+.notice {
+	margin: 0 0 8px;
+	padding: 8px 12px;
+	border-left: 3px solid var(--accent);
+	border-radius: 4px;
+	background: var(--panel);
+}
+
+.notice.ok {
+	border-color: var(--new);
+}
+
+.stage {
+	display: grid;
+	gap: 12px;
+}
+
+/* Side by side from a tablet, and on a phone on its side: stacked, one clip would hide the other. */
+@media (min-width: 768px), (min-width: 560px) and (min-aspect-ratio: 3 / 2) {
+	.stage.compare {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
+.lane {
+	margin: 0;
+}
+
+.lane figcaption {
+	margin-bottom: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.frame {
+	position: relative;
+	/* As wide as the lane, but no wider than the height cap allows. */
+	width: min(100%, calc(var(--frame-max) * var(--r)));
+	margin-inline: auto;
+	overflow: hidden;
+	container-type: inline-size;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: #000;
+}
+
+.frame video,
+.frame .overlay {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.frame video {
+	object-fit: contain;
+}
+
+.caption {
+	position: absolute;
+	left: 50%;
+	bottom: 6%;
+	width: max-content;
+	max-width: 88%;
+	padding: 0.6em 1em;
+	border-radius: 8px;
+	background: rgba(14, 16, 20, 0.88);
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+	color: #fff;
+	font-size: clamp(12px, 2.6cqi, 22px);
+	font-weight: 550;
+	text-align: center;
+	transform: translateX(-50%);
+	animation: rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.caption-text {
+	display: block;
+}
+
+.caption .hint {
+	display: block;
+	margin-top: 4px;
+	color: var(--accent);
+	font-size: 0.75em;
+	font-weight: 600;
+}
+
+.waiting {
+	position: absolute;
+	top: 12px;
+	left: 50%;
+	padding: 4px 10px;
+	border-radius: 999px;
+	background: rgba(14, 16, 20, 0.8);
+	color: var(--text);
+	font-size: 12px;
+	transform: translateX(-50%);
+}
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 6px);
+	}
+}
+
+.badges {
+	position: absolute;
+	top: 12px;
+	right: 12px;
+	display: flex;
+	gap: 6px;
+}
+
+kbd {
+	padding: 3px 8px;
+	border: 1px solid #3a4150;
+	border-bottom-width: 2px;
+	border-radius: 6px;
+	background: #f4f5f7;
+	color: #111;
+	font:
+		600 13px ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		monospace;
+}
+
+.badges kbd {
+	padding: 6px 12px;
+	font-size: clamp(11px, 2cqi, 16px);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+.absent {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	background: rgba(14, 16, 20, 0.55);
+	color: var(--text);
+	font-size: clamp(13px, 3cqi, 22px);
+	font-weight: 600;
+}
+
+.skipped {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	padding: 4px 10px;
+	border-radius: 999px;
+	background: rgba(14, 16, 20, 0.8);
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+/* The way to go on from a pause: a key on a keyboard, the play button on a touch screen. */
+.touch {
+	display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+	.keys {
+		display: none;
+	}
+	.touch {
+		display: inline;
+	}
+}
+
+.pause-prompt {
+	display: none;
+	margin: 0;
+	color: var(--accent);
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.transport {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+	padding: 8px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--panel) 92%, transparent);
+	backdrop-filter: blur(8px);
+}
+
+.transport button {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel-2);
+	color: var(--text);
+	font: inherit;
+	cursor: pointer;
+}
+
+@media (hover: hover) {
+	.transport button:hover {
+		border-color: #3c4352;
+	}
+}
+
+.transport button:focus-visible,
+.transport input:focus-visible,
+.transport select:focus-visible,
+.chip a:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.step {
+	width: 32px;
+	height: 32px;
+	font-size: 18px !important;
+	line-height: 1;
+}
+
+.play {
+	position: relative;
+	width: 40px;
+	height: 32px;
+}
+
+.play::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	width: 10px;
+	height: 12px;
+	border-left: 3px solid var(--text);
+	border-right: 3px solid var(--text);
+}
+
+.play.paused::before {
+	width: 0;
+	height: 0;
+	border-top: 7px solid transparent;
+	border-bottom: 7px solid transparent;
+	border-left: 12px solid var(--text);
+	border-right: 0;
+	transform: translateX(2px);
+}
+
+.play.replay::before {
+	width: 16px;
+	height: 16px;
+	border: 0;
+	transform: none;
+	background: var(--text);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.5a5.5 5.5 0 1 1-5.2 3.7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M1 2.2 6.6 1.6 4.6 6.4z'/%3E%3C/svg%3E")
+		center / contain no-repeat;
+}
+
+/* A phone gives the timeline its own row below the buttons. */
+.timeline-box {
+	position: relative;
+	flex: 1 1 100%;
+	order: 1;
+	min-width: 0;
+}
+
+@media (min-width: 640px) {
+	.timeline-box {
+		flex: 1;
+		order: 0;
+		margin: 0 6px;
+	}
+	.pause-prompt:not([hidden]) {
+		display: block;
+	}
+}
+
+.speed {
+	height: 32px;
+	margin-left: auto;
+	padding: 0 6px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel-2);
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+@media (min-width: 640px) {
+	.speed {
+		margin-left: 0;
+	}
+}
+
+.fullscreen {
+	position: relative;
+	width: 32px;
+	height: 32px;
+}
+
+.fullscreen::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	margin: auto;
+	width: 14px;
+	height: 14px;
+	background: var(--text);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M1 5V1h4M9 1h4v4M13 9v4H9M5 13H1V9'/%3E%3C/svg%3E")
+		center / contain no-repeat;
+}
+
+.fullscreen.on::before {
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M5 1v4H1M13 5H9V1M9 13V9h4M1 9h4v4'/%3E%3C/svg%3E");
+}
+
+/* A finger needs a bigger target than a pointer. */
+@media (pointer: coarse) {
+	.step,
+	.fullscreen,
+	.speed {
+		height: 40px;
+	}
+	.step,
+	.fullscreen {
+		width: 40px;
+	}
+	.play {
+		width: 48px;
+		height: 40px;
+	}
+	.segment {
+		height: 36px !important;
+	}
+}
+
+.player:fullscreen {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 10px;
+	padding: 16px;
+	overflow: auto;
+	background: var(--bg);
+	--frame-max: max(160px, calc(100dvh - 130px));
+}
+
+.player:fullscreen .transport {
+	position: static;
+	margin-top: 0;
+}
+
+.timeline {
+	display: flex;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.segment-item {
+	flex: 1 1 0;
+	min-width: 22px;
+}
+
+.segment {
+	position: relative;
+	display: block;
+	width: 100%;
+	height: 30px;
+	padding: 0 6px !important;
+	border: 0 !important;
+	border-bottom: 2px solid var(--dot) !important;
+	border-radius: 4px !important;
+	background: linear-gradient(
+		90deg,
+		#262a33 var(--travel, 70%),
+		#323845 var(--travel, 70%)
+	) !important;
+	color: var(--muted) !important;
+	font-size: 11px !important;
+	text-align: left;
+}
+
+.segment-label {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.segment.current {
+	color: var(--text) !important;
+	box-shadow: inset 0 0 0 1px #4a5263;
+}
+
+/* The full step on hover or focus: the label is only a short name. */
+.segment:focus-visible::after {
+	content: attr(data-tip);
+	position: absolute;
+	bottom: calc(100% + 8px);
+	left: 50%;
+	z-index: 2;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+	color: var(--text);
+	font-size: 12px;
+	width: max-content;
+	max-width: min(320px, 80vw);
+	white-space: normal;
+	transform: translateX(-50%);
+	pointer-events: none;
+}
+
+@media (hover: hover) {
+	.segment:hover::after {
+		content: attr(data-tip);
+		position: absolute;
+		bottom: calc(100% + 8px);
+		left: 50%;
+		z-index: 2;
+		padding: 6px 10px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--panel);
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+		color: var(--text);
+		font-size: 12px;
+		width: max-content;
+		max-width: min(320px, 80vw);
+		white-space: normal;
+		transform: translateX(-50%);
+		pointer-events: none;
+	}
+}
+
+.segment-item:first-child .segment::after {
+	left: 0;
+	transform: none;
+}
+
+.segment-item:last-child .segment::after {
+	right: 0;
+	left: auto;
+	transform: none;
+}
+
+.playhead {
+	position: absolute;
+	top: -4px;
+	bottom: -4px;
+	left: 0;
+	width: 2px;
+	margin-left: -1px;
+	border-radius: 1px;
+	background: var(--text);
+	box-shadow: 0 0 0 1px rgba(14, 16, 20, 0.6);
+	pointer-events: none;
+}
+
+.real-time {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--muted);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.rows {
+	display: grid;
+	gap: 14px;
+	margin-top: 28px;
+}
+
+.row {
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--dot);
+	border-radius: 8px;
+	background: var(--panel);
+	scroll-margin-top: 16px;
+}
+
+.row > header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px 12px;
+}
+
+.row h2 {
+	margin: 0;
+	font:
+		600 14px ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		monospace;
+}
+
+.badge {
+	color: var(--dot);
+	font-size: 12px;
+	font-weight: 650;
+}
+
+.meta,
+.row-caption,
+.reason {
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.row-caption,
+.reason {
+	margin: 4px 0 0;
+}
+
+.images {
+	display: grid;
+	gap: 10px;
+	margin-top: 10px;
+}
+
+@media (min-width: 768px) {
+	.images.three {
+		grid-template-columns: repeat(3, 1fr);
+	}
+}
+
+.images.one {
+	max-width: 640px;
+}
+
+.images figure {
+	margin: 0;
+}
+
+.images figcaption {
+	margin-bottom: 4px;
+	color: var(--muted);
+	font-size: 11px;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.images img {
+	display: block;
+	width: 100%;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+}
+
+.none {
+	margin: 0;
+	padding: 24px 0;
+	border: 1px dashed var(--line);
+	border-radius: 4px;
+	color: var(--muted);
+	text-align: center;
+}
+
+details {
+	margin-top: 10px;
+}
+
+summary {
+	color: var(--muted);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.aria {
+	max-height: 360px;
+	margin: 6px 0 0;
+	padding: 10px;
+	overflow: auto;
+	border-radius: 6px;
+	background: #0b0d11;
+	font:
+		12px/1.5 ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		monospace;
+}
+
+.aria .add {
+	color: #6fdc9b;
+}
+.aria .del {
+	color: #ff8a7a;
+}
+.aria .ctx,
+.aria .gap,
+.aria .noise {
+	color: #6b7280;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.caption {
+		animation: none;
+	}
+}

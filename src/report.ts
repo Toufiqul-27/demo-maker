@@ -1,0 +1,314 @@
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import path from 'node:path';
+
+import { diffStills, diffText, type TextDiff } from './diff.ts';
+import { readRgba, writeWebp } from './media.ts';
+import { type FailEvent, type StopEvent, stopsOf, type Timeline } from './timeline.ts';
+
+/** Changes to stops after a run, keyed by stop name. No new recording is needed. */
+export type StopOverrides = Record<
+	string,
+	Partial<Pick<StopEvent, 'wait' | 'pause' | 'caption' | 'reason'>>
+>;
+
+export type StopStatus =
+	| 'single'
+	| 'unchanged'
+	| 'explained'
+	| 'unexplained'
+	| 'new'
+	| 'removed'
+	| 'unreached';
+
+export interface StopRow {
+	name: string;
+	status: StopStatus;
+	reason?: string;
+	caption?: string;
+	/** The side that failed before it reached this stop. */
+	unreached?: string;
+	before?: string;
+	after?: string;
+	diff?: { image?: string; changed: number; noise: number; note?: string };
+	aria?: TextDiff;
+}
+
+export interface ReportSide {
+	name: string;
+	video: string;
+	timeline: Timeline;
+	failure?: FailEvent;
+}
+
+export interface Verdict {
+	unchanged: number;
+	explained: number;
+	unexplained: number;
+	added: number;
+	removed: number;
+	unreached: number;
+}
+
+export interface RunInfo {
+	/** Commit shas the run used, for the stale check. */
+	commits?: Record<string, string>;
+	label?: string;
+}
+
+export interface ReportData {
+	title: string;
+	compare: boolean;
+	realTime: boolean;
+	sides: ReportSide[];
+	rows: StopRow[];
+	verdict?: Verdict;
+	run: RunInfo;
+	createdAt: string;
+	/** The page for people outside the team: clips and captions only. */
+	share?: boolean;
+}
+
+const readTimeline = (dir: string): Timeline | undefined => {
+	const file = path.join(dir, 'timeline.json');
+	return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Timeline) : undefined;
+};
+
+const applyOverrides = (timeline: Timeline, overrides: StopOverrides): Timeline => ({
+	...timeline,
+	events: timeline.events.map(event =>
+		event.type === 'stop' && overrides[event.name] ? { ...event, ...overrides[event.name] } : event
+	),
+});
+
+/** The stops of both sides in one order: after's order, with before-only stops after their predecessor. */
+export function stopOrder(before: string[], after: string[]): string[] {
+	const order = [...after];
+	let anchor = -1;
+	for (const name of before) {
+		const at = order.indexOf(name);
+		if (at >= 0) {
+			anchor = at;
+			continue;
+		}
+		order.splice(anchor + 1, 0, name);
+		anchor++;
+	}
+	return order;
+}
+
+export function verdictOf(rows: StopRow[]): Verdict {
+	const count = (status: StopStatus) => rows.filter(row => row.status === status).length;
+	return {
+		unchanged: count('unchanged'),
+		explained: count('explained'),
+		unexplained: count('unexplained'),
+		added: count('new'),
+		removed: count('removed'),
+		unreached: count('unreached'),
+	};
+}
+
+export interface BuildOptions {
+	/** The run folder, with one folder per side. */
+	runDir: string;
+	overrides?: StopOverrides;
+	run?: RunInfo;
+}
+
+/**
+ * Writes `<runDir>/report/index.html`. With `before` and `after` sides it is a
+ * comparison; with one side it is a single clip.
+ */
+export async function buildReport(options: BuildOptions): Promise<string> {
+	const { runDir, overrides = {} } = options;
+	// A rebuilt report keeps the commits and label of the run that made it.
+	const runFile = path.join(runDir, 'run.json');
+	const run: RunInfo =
+		options.run ??
+		(existsSync(runFile) ? (JSON.parse(readFileSync(runFile, 'utf8')) as RunInfo) : {});
+	writeFileSync(runFile, JSON.stringify(run));
+	const reportDir = path.join(runDir, 'report');
+	mkdirSync(path.join(reportDir, 'diff'), { recursive: true });
+
+	const before = readTimeline(path.join(runDir, 'before'));
+	const before2 = readTimeline(path.join(runDir, 'before2'));
+	const after = readTimeline(path.join(runDir, 'after'));
+	const compare = Boolean(before && after);
+
+	let sideNames: string[];
+	if (compare) {
+		sideNames = ['before', 'after'];
+	} else {
+		const only = ['after', 'before', 'demo'].find(name => readTimeline(path.join(runDir, name)));
+		if (!only) {
+			throw new Error(`no side with a timeline.json in ${runDir}`);
+		}
+		sideNames = [only];
+	}
+
+	const sides: ReportSide[] = sideNames.map(name => {
+		const timeline = applyOverrides(readTimeline(path.join(runDir, name))!, overrides);
+		const failure = timeline.events.find((event): event is FailEvent => event.type === 'fail');
+		return { name, video: `../${name}/${timeline.video}`, timeline, failure };
+	});
+
+	const rows: StopRow[] = [];
+	if (!compare) {
+		const side = sides[0];
+		for (const stop of stopsOf(side.timeline)) {
+			rows.push({
+				name: stop.name,
+				status: 'single',
+				caption: stop.caption,
+				after: `../${side.name}/${stop.still}`,
+			});
+		}
+	} else {
+		const [b, a] = sides;
+		const beforeStops = new Map(stopsOf(b.timeline).map(stop => [stop.name, stop]));
+		const afterStops = new Map(stopsOf(a.timeline).map(stop => [stop.name, stop]));
+		const noiseStops = new Map(before2 ? stopsOf(before2).map(stop => [stop.name, stop]) : []);
+		for (const name of stopOrder([...beforeStops.keys()], [...afterStops.keys()])) {
+			const was = beforeStops.get(name);
+			const now = afterStops.get(name);
+			const reason = now?.reason ?? was?.reason;
+			const caption = now?.caption ?? was?.caption;
+			if (!was || !now) {
+				// A stop is new or removed only when the side without it ran to its end.
+				const missing = was ? a : b;
+				rows.push({
+					name,
+					status: missing.failure ? 'unreached' : was ? 'removed' : 'new',
+					unreached: missing.failure ? missing.name : undefined,
+					reason,
+					caption,
+					before: was && `../before/${was.still}`,
+					after: now && `../after/${now.still}`,
+				});
+				continue;
+			}
+			const noise = noiseStops.get(name);
+			const pixels = diffStills(
+				await readRgba(path.join(runDir, 'before', was.still)),
+				await readRgba(path.join(runDir, 'after', now.still)),
+				noise ? await readRgba(path.join(runDir, 'before2', noise.still)) : undefined
+			);
+			let image: string | undefined;
+			if (pixels.overlay && pixels.changed > 0) {
+				image = `diff/${name}.webp`;
+				await writeWebp(path.join(reportDir, image), pixels.overlay);
+			}
+			const aria = diffText(
+				readFileSync(path.join(runDir, 'before', was.aria), 'utf8'),
+				readFileSync(path.join(runDir, 'after', now.aria), 'utf8'),
+				1,
+				noise ? readFileSync(path.join(runDir, 'before2', noise.aria), 'utf8') : undefined
+			);
+			const changed = pixels.changed > 0 || aria.added + aria.removed > 0;
+			rows.push({
+				name,
+				status: !changed ? 'unchanged' : reason ? 'explained' : 'unexplained',
+				reason,
+				caption,
+				before: `../before/${was.still}`,
+				after: `../after/${now.still}`,
+				diff: { image, changed: pixels.changed, noise: pixels.noise, note: pixels.note },
+				aria,
+			});
+		}
+	}
+
+	const data: ReportData = {
+		title: sides.at(-1)!.timeline.title,
+		compare,
+		realTime: sides.some(side => side.timeline.realTime),
+		sides,
+		rows,
+		verdict: compare ? verdictOf(rows) : undefined,
+		run,
+		createdAt: Temporal.Now.instant().toString(),
+	};
+	const file = path.join(reportDir, 'index.html');
+	writeFileSync(file, reportHtml(data));
+	writeShare(runDir, path.join(reportDir, 'share'), data);
+	return file;
+}
+
+/**
+ * Writes the page for people outside the team: a folder with the clips and a
+ * page that plays them with their captions. The stills, diffs, ARIA snapshots,
+ * verdict, reasons, commits and errors stay out, and so do stop names.
+ */
+function writeShare(runDir: string, shareDir: string, data: ReportData) {
+	rmSync(shareDir, { recursive: true, force: true });
+	mkdirSync(shareDir, { recursive: true });
+	const alias = new Map(data.rows.map((row, i) => [row.name, `s${i + 1}`]));
+	const sides = data.sides.map(side => {
+		const video = `${side.name}.mp4`;
+		copyFileSync(path.join(runDir, side.name, side.timeline.video), path.join(shareDir, video));
+		const events = side.timeline.events
+			.filter(event => event.type !== 'fail')
+			.map(event =>
+				event.type === 'stop'
+					? {
+							...event,
+							name: alias.get(event.name) ?? event.name,
+							reason: undefined,
+							still: '',
+							aria: '',
+						}
+					: event
+			);
+		return {
+			name: side.name,
+			video,
+			timeline: { ...side.timeline, baseUrl: '', side: side.name, events },
+		};
+	});
+	const share: ReportData = {
+		title: data.title,
+		compare: data.compare,
+		realTime: data.realTime,
+		sides,
+		rows: data.rows.map(row => ({
+			name: alias.get(row.name)!,
+			status: 'single',
+			caption: row.caption,
+		})),
+		run: {},
+		createdAt: data.createdAt,
+		share: true,
+	};
+	writeFileSync(path.join(shareDir, 'index.html'), reportHtml(share));
+}
+
+const playerDir = path.join(import.meta.dirname, 'player');
+
+const escapeHtml = (text: string) =>
+	text.replace(
+		/[&<>"]/g,
+		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!
+	);
+
+export function reportHtml(data: ReportData): string {
+	const css = readFileSync(path.join(playerDir, 'player.css'), 'utf8');
+	const js = stripTypeScriptTypes(readFileSync(path.join(playerDir, 'player.ts'), 'utf8'));
+	// `<` inside JSON would let a caption close the script element.
+	const json = JSON.stringify(data).replace(/</g, '\\u003c');
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(data.title)}</title>
+<style>${css}</style>
+</head>
+<body>
+<div id="app"></div>
+<script id="demo-data" type="application/json">${json}</script>
+${data.share ? '' : '<script src="../status.js"></script>\n'}<script type="module">${js}</script>
+</body>
+</html>
+`;
+}

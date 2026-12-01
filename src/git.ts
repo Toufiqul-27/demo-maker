@@ -1,0 +1,74 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+
+const git = (cwd: string, args: string[]) =>
+	execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+export const revParse = (cwd: string, ref: string) =>
+	git(cwd, ['rev-parse', '--verify', `${ref}^{commit}`]);
+
+export const treeOf = (cwd: string, ref: string) =>
+	git(cwd, ['rev-parse', '--verify', `${ref}^{tree}`]);
+
+export const isAncestor = (cwd: string, ancestor: string, of: string) =>
+	spawnSync('git', ['merge-base', '--is-ancestor', ancestor, of], { cwd }).status === 0;
+
+export class MergeConflictError extends Error {
+	readonly paths: string[];
+	constructor(paths: string[]) {
+		super(
+			`the branch does not merge onto main without conflicts; rebase first (${paths.join(', ')})`
+		);
+		this.paths = paths;
+	}
+}
+
+export interface Sides {
+	/** The main tip: what main has now. */
+	before: string;
+	/** The branch head when it holds main, else a trial merge commit of the branch onto main. */
+	after: string;
+	/** The tree of `after`; a real merge with the same tree is "as merged". */
+	tree: string;
+	main: string;
+	branch: string;
+	trial: boolean;
+}
+
+/**
+ * Before is the main tip. After is the branch merged onto it. The trial merge
+ * touches no worktree and no ref: `git merge-tree` writes only a tree object,
+ * and `git commit-tree` a commit that nothing points to.
+ */
+export function trialMerge(cwd: string, mainRef: string, branchRef: string): Sides {
+	const main = revParse(cwd, mainRef);
+	const branch = revParse(cwd, branchRef);
+	if (isAncestor(cwd, main, branch)) {
+		return { before: main, after: branch, tree: treeOf(cwd, branch), main, branch, trial: false };
+	}
+	const result = spawnSync(
+		'git',
+		['merge-tree', '--write-tree', '--name-only', '--no-messages', main, branch],
+		{
+			cwd,
+			encoding: 'utf8',
+		}
+	);
+	const [tree, ...rest] = result.stdout.trim().split('\n');
+	if (result.status === 1) {
+		throw new MergeConflictError(rest.filter(Boolean));
+	}
+	if (result.status !== 0) {
+		throw new Error(`git merge-tree failed: ${result.stderr.trim()}`);
+	}
+	const after = git(cwd, [
+		'commit-tree',
+		tree,
+		'-p',
+		main,
+		'-p',
+		branch,
+		'-m',
+		`Trial merge of ${branchRef} onto ${mainRef} for a demo`,
+	]);
+	return { before: main, after, tree, main, branch, trial: true };
+}

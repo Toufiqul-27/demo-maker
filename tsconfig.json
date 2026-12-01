@@ -1,0 +1,19 @@
+// Node runs the source and the tests directly and strips their types. So every
+// file keeps to erasable syntax, and a relative import names its `.ts`
+// extension. `lib: DOM` is for src/player, which runs in the browser.
+{
+	"compilerOptions": {
+		"target": "ES2025",
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"lib": ["ES2025", "ESNext.Temporal", "DOM", "DOM.Iterable"],
+		"types": ["node"],
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"allowImportingTsExtensions": true
+	},
+	"include": ["src/**/*", "scripts/**/*", "vite.config.ts"]
+}

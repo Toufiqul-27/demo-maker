@@ -1,0 +1,104 @@
+{
+	"name": "@slickrock/demo-maker",
+	"version": "0.1.0",
+	"type": "module",
+	"sideEffects": false,
+	"description": "Record scripted demo clips of a web app, and compare a before and an after run with pixel and ARIA diffs.",
+	"keywords": [
+		"demo",
+		"playwright",
+		"screencast",
+		"before-after",
+		"tanstack-intent"
+	],
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/nascosto/demo-maker.git"
+	},
+	"bugs": "https://github.com/nascosto/demo-maker/issues",
+	"homepage": "https://github.com/nascosto/demo-maker#readme",
+	"engines": {
+		"node": ">=24.2"
+	},
+	"packageManager": "pnpm@12.23.0",
+	"files": [
+		"dist",
+		"skills",
+		"README.md",
+		"LICENSE"
+	],
+	"bin": {
+		"demo-maker": "./dist/cli.js"
+	},
+	"exports": {
+		"./script": {
+			"types": "./dist/script.d.ts",
+			"default": "./dist/script.js"
+		},
+		"./recorder": {
+			"types": "./dist/recorder.d.ts",
+			"default": "./dist/recorder.js"
+		},
+		"./pace": {
+			"types": "./dist/pace.d.ts",
+			"default": "./dist/pace.js"
+		},
+		"./timeline": {
+			"types": "./dist/timeline.d.ts",
+			"default": "./dist/timeline.js"
+		},
+		"./media": {
+			"types": "./dist/media.d.ts",
+			"default": "./dist/media.js"
+		},
+		"./diff": {
+			"types": "./dist/diff.d.ts",
+			"default": "./dist/diff.js"
+		},
+		"./report": {
+			"types": "./dist/report.d.ts",
+			"default": "./dist/report.js"
+		},
+		"./store": {
+			"types": "./dist/store.d.ts",
+			"default": "./dist/store.js"
+		},
+		"./git": {
+			"types": "./dist/git.d.ts",
+			"default": "./dist/git.js"
+		},
+		"./cli": {
+			"types": "./dist/cli.d.ts",
+			"default": "./dist/cli.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"typecheck": "tsc",
+		"lint": "vp lint",
+		"fmt": "vp fmt",
+		"fmt:check": "vp fmt --check",
+		"test": "vp test",
+		"test:run": "vp test run",
+		"skills:check": "intent validate skills",
+		"pack:check": "pnpm build && publint --strict && attw --pack . --profile esm-only",
+		"check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm skills:check && pnpm test:run && pnpm pack:check"
+	},
+	"dependencies": {
+		"playwright": "^1.65.1"
+	},
+	"devDependencies": {
+		"@arethetypeswrong/cli": "^0.18.5",
+		"@tanstack/intent": "^0.5.6",
+		"@types/node": "^26.6.6",
+		"publint": "^0.3.25",
+		"typescript": "^6.0.3",
+		"vite-plus": "1.7.0"
+	}
+}

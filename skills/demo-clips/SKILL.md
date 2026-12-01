@@ -1,0 +1,173 @@
+---
+name: demo-clips
+description: >
+  Write and record demo clips of a web app with @slickrock/demo-maker: a Playwright
+  script with a visible cursor, action captions, stops with captions and
+  highlights, and before/after comparisons with pixel and ARIA diffs. Use when
+  making a demo, a clip, a walkthrough video or a before and after of a feature
+  or a change, or when writing or fixing a demo script (defineDemo, DemoScript,
+  demo.click, demo.stop).
+metadata:
+  type: core
+  library: demo
+  library_version: '0.0.0'
+---
+
+# Demo clips
+
+`@slickrock/demo-maker` records a script that drives a web app in Chromium. The
+result is a report page: one clip, or a before clip and an after clip that play
+side by side and stay in step at each stop.
+
+Pick the kind first:
+
+- **Feature** (`kind: 'feature'`): something new. There is no before to show,
+  so it records one clip.
+- **Change** (the default): an action that people already do, done in a new
+  way. It records the action before and after, and diffs each stop.
+
+A script records on a 1280 by 800 desktop. `device: 'phone'` in the script, or
+`--device phone` for one run, records on a 390 by 844 touch screen, which gets
+the app's phone layout. `demo.device` tells the script which, for a step that a
+phone does another way (a menu in place of a sidebar). The player draws a
+finger dot in place of the pointer.
+
+Two audiences read the result:
+
+- **External** (customers, release notes): the clips with their captions. Each
+  report writes them to `report/share/`, a folder with the clips and a page
+  that plays them, and nothing internal: no stills, diffs, verdict, reasons,
+  commits or stop names. Send or host that folder.
+- **Internal** (the team, review): `report/index.html` adds a still, a pixel
+  diff and an ARIA diff for each stop, and a verdict.
+
+Write every caption for the external reader.
+
+A project needs a way to serve each side (the right commit, known data, a
+signed-in browser) and its own demo skill. When it has neither, load the
+`demo-setup` skill of this package first. When it has a demo skill, follow it
+for the commands, the data and the traps of that app.
+
+## The script
+
+```ts
+import type { DemoScript } from '@slickrock/demo-maker/script';
+
+export default {
+	title: 'Archive a project',
+	kind: 'change', // or 'feature': one clip, no before
+	viewport: { width: 1280, height: 800 },
+	pace: 'normal', // 'calm' | 'normal' | 'brisk'
+	wait: 2000, // default hold of a stop, in ms
+	async run(demo) {
+		const { page } = demo;
+		await demo.goto('/projects');
+		await demo.stop('projects', { caption: 'Your projects' });
+		await demo.click(page.getByText('Website relaunch'), { caption: 'Open a project' });
+		await demo.stop('project', { caption: 'The project and its tasks' });
+		await demo.click(page.getByRole('button', { name: 'Archive' }), { caption: 'Archive it' });
+		const dialog = page.getByRole('dialog');
+		await demo.stop('confirm', { caption: 'Archive says what it hides', highlight: dialog });
+		await demo.click(dialog.getByRole('button', { name: 'Archive' }), { caption: 'Confirm' });
+		await dialog.waitFor({ state: 'hidden' });
+		await demo.stop('archived', { caption: 'Archived with its 12 tasks' });
+	},
+} satisfies DemoScript;
+```
+
+`import type` is erased when the script runs, so a script runs from any folder.
+
+## Captions: say it, then do it
+
+There are two kinds, and each has one job:
+
+- **An action caption** says what the next action does. Pass it to the action:
+  `demo.click(target, { caption: 'Open a project' })`. Playback holds before
+  the cursor moves, shows the text, outlines the target, and keeps the text up
+  until the action lands. Use the imperative: "Open a project", "Open the menu".
+- **A stop caption** says what the screen shows once the action is done:
+  `demo.stop('project', { caption: 'The project and its tasks' })`. Describe
+  the result, not the next step.
+
+Never put the next action in a stop caption. A stop that says "Open a project"
+shows after the project is open, and the text and the picture disagree.
+
+## Finish every action
+
+A demo shows an outcome, not an intent. Carry each flow to its result:
+
+- Confirm a dialog, then stop on what the confirm did. Do not end on the
+  dialog.
+- After a save, stop where the saved change shows, and caption what changed.
+- Use `pause: true` once, on the outcome that the clip is about.
+
+The script must also leave the data as each side needs it. A runner that
+resets the data for every side lets a script save freely; the project's demo
+skill says if its runner does.
+
+## Actions
+
+| Call                                           | What the viewer sees                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `demo.goto(path)`                              | The page loads; the load time is skipped in playback                                                          |
+| `demo.click(target, opts)`                     | The cursor travels, dwells, clicks with a ripple                                                              |
+| `demo.type(target, text, { clear })`           | A click into the field, then one character at a time                                                          |
+| `demo.press('Control+Enter')`                  | A key badge                                                                                                   |
+| `demo.scroll(target)`                          | A smooth scroll that puts the target in the middle                                                            |
+| `demo.hover(target)`                           | The cursor travels and rests                                                                                  |
+| `demo.drag(a, b, { sourcePosition, release })` | Press, a 15 px nudge, travel, drop; `release: false` keeps the button down for a stop, `demo.release()` drops |
+| `demo.stop(name, opts)`                        | A hold with caption and highlight; a still and an ARIA snapshot                                               |
+| `demo.wait(ms)`                                | Real time that playback does not skip                                                                         |
+
+Every action but `wait` takes `caption`, and all but `goto` and `wait` take `pace`. A stop takes `caption`, `highlight`
+(locators; each match gets a box, a missing one draws nothing), `wait`,
+`pause`, `reason` and `mask` (locators to paint over in the still). The script
+takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
+
+## Rules for a good clip
+
+- One story, 4 to 8 stops, under a minute of action. Stop names are kebab-case
+  and unique; they are internal and never shown outside.
+- Find elements by role and accessible name. A strict locator that matches two
+  elements fails the side: add `.first()` only when the two are the same
+  control.
+- Use the `demo.*` actions for everything the viewer must see, so the cursor
+  shows. Use `demo.page` for locators, reads and waits.
+- Captions are short and in sentence case, with no internal names, ids or
+  jargon.
+- In a change, before and after run the same script; `demo.side` says which
+  (a feature runs as `after`).
+  Where before lacks a step, `return` after the last shared stop. The
+  after-only stops show as "new" and need no `reason`. When before has nothing
+  of the action, the script is a feature, not a change.
+- `pause` is for a stop in the middle that the viewer must read. The end
+  always waits for the viewer, so a `pause` on the last stop does nothing.
+- Give each stop that changes on purpose a `reason`. The internal verdict
+  counts a changed stop with no reason.
+
+## Run it
+
+```bash
+demo-maker record demo.ts --after <url> --out runs/new                  # kind: 'feature'
+demo-maker record demo.ts --before <url> --after <url> --out runs/two  # kind: 'change'
+demo-maker run demo.ts --base <url> --out runs/one   # one clip of any script, for a quick look
+demo-maker report runs/two     # rebuild after editing stops.json next to the script
+```
+
+`--storage-state <file>` signs the browser in. A `stops.json` next to the script
+changes a stop's `wait`, `pause`, `caption` or `reason` with no new recording.
+For a change, `record` records `before`, `before2` (a second before run that
+masks live-data noise in the diffs; `--no-noise-run` skips it) and `after`.
+`compare` is another name for `record`.
+
+## Read the report
+
+Space plays, pauses and continues; the arrow keys step through the stops; `<`
+and `>` change the speed (0.5× to 2×); `f` goes full screen. "Real time" plays
+the load time. At the end the play button turns into Replay. The address ends
+in `#step-3` at step 3: send it to open the clip at that step. The page fits a
+phone, a tablet and a wide screen, and a touch screen gets bigger controls. The timeline at the bottom has one segment for each
+step, as wide as the step plays, with its hold as the darker end; hover a
+segment for its caption, click it to go there. A stop marked "no reason" changed without a
+`reason`: a missing reason, an unintended change, or a page still loading (a
+second run tells them apart). "Not reached" means a side failed first.
