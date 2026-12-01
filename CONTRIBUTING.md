@@ -32,13 +32,14 @@ only: a project's own commands, data and traps belong in that project's skill
 
 ## Releasing
 
-A GitHub release publishes to npm through `.github/workflows/release.yml`,
-with npm trusted publishing (no token) and provenance.
+`.github/workflows/release.yml` publishes to npm with npm trusted publishing
+(no token) and provenance.
 
 1. Set `version` in `package.json`, and merge that to `main`.
-2. Create a GitHub release on `main` with the tag `v<version>`, for example
-   `v0.2.0`. The workflow fails when the tag and the version differ.
-3. Approve the run in the `npm` environment if the environment asks for it.
+2. Approve the run in the `npm` environment. When npm does not have the
+   version yet, the workflow publishes it, and then makes the GitHub release
+   `v<version>` with notes from the merged pull requests. A push that does not
+   change the version publishes nothing.
 
 ### One-time setup
 
@@ -49,4 +50,4 @@ with npm trusted publishing (no token) and provenance.
   `npm publish --access public`), add the trusted publisher, and then turn on
   "Require two-factor authentication and disallow tokens".
 - In the GitHub repository settings, create the environment `npm`. Limit its
-  deployment to tags that match `v*`, and add yourself as a required reviewer.
+  deployment to the branch `main`, and add yourself as a required reviewer.
