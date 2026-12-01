@@ -29,7 +29,7 @@ npm install --save-dev @slickrock/demo-maker
 npx playwright install chromium
 ```
 
-It needs Node 24.2 or later, and `ffmpeg` with `libsvtav1` (the clips are AV1)
+It needs Node 26 or later, and `ffmpeg` with `libsvtav1` (the clips are AV1)
 and `libwebp` (the stills are WebP) on the `PATH`. Most Linux distributions
 and Homebrew build `ffmpeg` with both.
 

@@ -53,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         # The lowest Node that package.json allows, and the newest.
-        node: ['24.2', '26']
+        node: ['26', 'current']
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -2,7 +2,7 @@
 
 ## Set up
 
-You need Node 24.2 or later, pnpm (Corepack gives the version that
+You need Node 26 or later, pnpm (Corepack gives the version that
 `package.json` names), and `ffmpeg` with `libsvtav1` and `libwebp`.
 
 ```bash
