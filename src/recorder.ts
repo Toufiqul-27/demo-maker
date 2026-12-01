@@ -39,7 +39,7 @@ export interface RunOptions {
 }
 
 /** Wall-clock milliseconds: the clock of the screencast frame timestamps. */
-const now = () => Temporal.Now.instant().epochMilliseconds;
+const now = () => Date.now();
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
 

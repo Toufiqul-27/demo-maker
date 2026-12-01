@@ -264,7 +264,7 @@ function runLabel() {
 		parts.push(`${name} ${sha.slice(0, 7)}`);
 	}
 	parts.push(
-		Temporal.Instant.from(data.createdAt).toLocaleString(LOCALE, {
+		new Date(data.createdAt).toLocaleString(LOCALE, {
 			dateStyle: 'medium',
 			timeStyle: 'short',
 		})

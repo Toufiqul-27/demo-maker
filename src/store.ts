@@ -93,7 +93,7 @@ export function markMerged(
 	if (!meta) {
 		return undefined;
 	}
-	meta.merged = { ...merge, at: Temporal.Now.instant().toString() };
+	meta.merged = { ...merge, at: new Date().toISOString() };
 	meta.runs = meta.runs.map(run => ({ ...run, asMerged: run.tree === merge.tree }));
 	writeMeta(home, meta);
 	return meta;

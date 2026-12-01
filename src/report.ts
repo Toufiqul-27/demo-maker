@@ -227,7 +227,7 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 		rows,
 		verdict: compare ? verdictOf(rows) : undefined,
 		run,
-		createdAt: Temporal.Now.instant().toString(),
+		createdAt: new Date().toISOString(),
 	};
 	const file = path.join(reportDir, 'index.html');
 	writeFileSync(file, reportHtml(data));
