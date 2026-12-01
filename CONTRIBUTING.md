@@ -23,6 +23,18 @@ Each step also runs alone: `pnpm fmt`, `pnpm lint`, `pnpm typecheck`,
 `pnpm skills:check`, `pnpm test`, `pnpm pack:check`. The tests record real
 clips with Chromium and ffmpeg, so they take about a minute.
 
+`pnpm smoke` installs the packed tarball with npm in a temporary folder,
+records a clip with the `demo-maker` command, and plays the share page to the
+end. CI runs it too. `--keep` keeps the folder.
+
+## Update dependencies
+
+`pnpm deps:newest` shows, for each dependency, pnpm and each pinned action,
+the newest stable version that is at least 7 days old. `pnpm-workspace.yaml`
+refuses a younger npm version. Pin an action to the commit that the list
+shows, with its version in a comment. The actions need the GitHub CLI, signed
+in.
+
 The source runs directly with Node's type stripping, so it keeps to erasable
 TypeScript, and a relative import names its `.ts` extension. `pnpm build`
 writes JavaScript and declarations to `dist/`, because Node does not strip

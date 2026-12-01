@@ -90,6 +90,9 @@ jobs:
 
       - run: pnpm test:run
 
+      - name: Record a clip with the packed package
+        run: pnpm smoke
+
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
