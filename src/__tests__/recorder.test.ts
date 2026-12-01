@@ -205,6 +205,79 @@ describe('runSide', () => {
 		expect(ups[0].t).toBeLessThan(dropped.t);
 	}, 60_000);
 
+	it('follows a target that moves while the cursor travels, and presses on it', async () => {
+		// A late banner pushes the list down once the cursor starts to move, as a
+		// page that is still loading does. Its old place then holds another button.
+		const page = `
+			<div id="top"></div>
+			<button id="other" style="display:block;height:40px">Other</button>
+			<button id="target" style="display:block;height:40px">Target</button>
+			<script>
+				window.pressed = [];
+				for (const button of document.querySelectorAll('button')) {
+					button.addEventListener('click', () => window.pressed.push(button.id));
+				}
+				// Chromium sends a mousemove of its own when the page changes under a
+				// still mouse: the third move is the cursor on its way.
+				let moves = 0;
+				addEventListener('mousemove', () => {
+					if (++moves === 3) {
+						document.getElementById('top').style.height = '40px';
+					}
+				});
+			</script>`;
+		let pressed: string[] = [];
+		const { timeline } = await record({
+			title: 'Moving target',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.page.setContent(page);
+				await demo.click(demo.page.locator('#target'));
+				pressed = await demo.page.evaluate(
+					() => (window as unknown as { pressed: string[] }).pressed
+				);
+				await demo.stop('done');
+			},
+		});
+		expect(pressed).toEqual(['target']);
+		const [down] = timeline.events.filter(event => event.type === 'down');
+		const last = timeline.events.findLast(event => event.type === 'cursor');
+		expect(down).toMatchObject({ x: last?.x, y: last?.y });
+	}, 60_000);
+
+	it('fails, and presses nothing, when the target keeps moving', async () => {
+		const page = `
+			<div id="top"></div>
+			<button id="target" style="display:block;height:40px">Target</button>
+			<script>
+				window.pressed = [];
+				document.querySelector('button').addEventListener('click', () => window.pressed.push('target'));
+				// Still for longer than Playwright's stable check, and moved before each look.
+				let grown = 0;
+				setInterval(() => {
+					document.getElementById('top').style.height = (grown += 5) + 'px';
+				}, 150);
+			</script>`;
+		let pressed: string[] = [];
+		const { timeline } = await record({
+			title: 'Restless target',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.page.setContent(page);
+				try {
+					await demo.click(demo.page.locator('#target'));
+				} finally {
+					pressed = await demo.page.evaluate(
+						() => (window as unknown as { pressed: string[] }).pressed
+					);
+				}
+			},
+		});
+		expect(pressed).toEqual([]);
+		const fail = timeline.events.find(event => event.type === 'fail');
+		expect(fail).toMatchObject({ message: expect.stringMatching(/kept moving/) });
+	}, 60_000);
+
 	it('paints a masked element over in the still', async () => {
 		const plain = await record({
 			title: 'No mask',

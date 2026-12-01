@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.2.0'
+  library_version: '0.2.1'
 ---
 
 # Demo clips
@@ -137,7 +137,9 @@ takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
   printed.
 - A page that renders late after its load: wait for what the stop shows
   (`await page.getByRole('heading', { name: '…' }).waitFor()`) before the stop.
-  A stop waits for the network, not for the app's own render.
+  A stop waits for the network, not for the app's own render. A click,
+  hover or drag follows its target when the page moves it while the cursor
+  travels; a target that never stays fails with "kept moving".
 - A phone layout often hides navigation in a menu or moves it into cards:
   branch on `demo.device`, and try the phone steps before a full run.
 - Use the `demo.*` actions for everything the viewer must see, so the cursor

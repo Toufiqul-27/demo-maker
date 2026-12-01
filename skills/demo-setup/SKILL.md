@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.2.0'
+  library_version: '0.2.1'
 ---
 
 # Set up a project for demo clips
