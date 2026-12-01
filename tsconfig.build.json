@@ -1,0 +1,16 @@
+// The published package. Node does not strip types from a file under
+// node_modules, so the package ships JavaScript and declarations. The player
+// ships as source: the report strips its types when it inlines it.
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"noEmit": false,
+		"allowImportingTsExtensions": false,
+		"rewriteRelativeImportExtensions": true,
+		"rootDir": "src",
+		"outDir": "dist",
+		"declaration": true
+	},
+	"include": ["src/**/*"],
+	"exclude": ["src/__tests__", "src/player"]
+}

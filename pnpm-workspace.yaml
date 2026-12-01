@@ -1,0 +1,13 @@
+# A version must be 7 days old before it installs: time for a bad release to
+# be found and pulled.
+minimumReleaseAge: 10080
+
+# A version that loses the provenance or trusted publishing of an older one
+# does not install.
+trustPolicy: no-downgrade
+# Vite+ bundles tsrs. Its placeholder 0.0.0-bootstrap.0 was a staged publish,
+# so each real release, published from CI with provenance, looks weaker
+# (oxc-project/tsrs#945). Name the exact version: the next one Vite+ bundles
+# is checked again.
+trustPolicyExclude:
+  - tsrs@7.1.0-beta.tsrs2
