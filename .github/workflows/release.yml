@@ -1,11 +1,13 @@
 name: Release
 
-# Publishing a GitHub release named v<version> publishes that version to npm.
-# npm trusts this workflow by its file name and environment, with no token:
-# see "Releasing" in CONTRIBUTING.md.
+# A push to main with a version that npm does not have publishes that version
+# to npm, then makes the GitHub release v<version>. npm trusts this workflow by
+# its file name and environment, with no token: see "Releasing" in
+# CONTRIBUTING.md.
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -14,15 +16,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: Find a new version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # read package.json
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A failed registry read stops the run: it must not look like a new
+      # version, and must not hide one either.
+      - name: Compare package.json with npm
+        id: version
+        run: |
+          name="$(node -p 'require("./package.json").name')"
+          version="$(node -p 'require("./package.json").version')"
+          published="$(npm view "$name" versions --json)"
+          if jq -e --arg v "$version" 'if type == "array" then . else [.] end | index($v) != null' <<<"$published" >/dev/null; then
+            new=false
+          else
+            new=true
+          fi
+          echo "$name $version: new=$new"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "new=$new" >>"$GITHUB_OUTPUT"
+
   publish:
     name: Publish to npm
+    needs: check
+    if: needs.check.outputs.new == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
       name: npm
       url: https://www.npmjs.com/package/@slickrock/demo-maker
     permissions:
-      contents: read # check out the tagged commit
+      contents: read # check out the commit
       id-token: write # npm trusted publishing and provenance
     steps:
       - name: Check out
@@ -42,16 +78,6 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Check that the tag names the version
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="$(node -p 'require("./package.json").version')"
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::The tag $TAG does not match package.json version $version"
-            exit 1
-          fi
-
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - name: Build, and check what npm gets
@@ -59,3 +85,23 @@ jobs:
 
       - name: Publish
         run: npm publish --access public --provenance
+
+  release:
+    name: Make the GitHub release
+    needs: [check, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # make the tag and the release
+    steps:
+      - name: Make release v${{ needs.check.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.check.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG exists"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
