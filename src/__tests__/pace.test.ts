@@ -1,6 +1,7 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vite-plus/test';
 
-import { cursorPath, paceOf, STEP_MS, travelMs } from '../pace.ts';
+import { cursorPath, paceOf, type Point, STEP_MS, travelMs } from '../pace.ts';
 
 describe('pace', () => {
 	it('scales every time with the pace name', () => {
@@ -44,5 +45,40 @@ describe('pace', () => {
 
 	it('does not move for a zero distance', () => {
 		expect(cursorPath({ x: 5, y: 5 }, { x: 5, y: 5 }, paceOf())).toEqual([{ x: 5, y: 5 }]);
+	});
+});
+
+describe('cursorPath, for any move', () => {
+	const point = fc.record({
+		x: fc.integer({ min: -2000, max: 2000 }),
+		y: fc.integer({ min: -2000, max: 2000 }),
+	});
+	const paceName = fc.constantFrom('calm' as const, 'normal' as const, 'brisk' as const);
+
+	const offSegment = (p: Point, a: Point, b: Point) => {
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+		return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+	};
+
+	it('ends on the target, with one point a step, and stays near the line', () => {
+		fc.assert(
+			fc.property(point, point, paceName, (from, to, name) => {
+				const pace = paceOf(name);
+				const points = cursorPath(from, to, pace);
+				expect(points.at(-1)).toEqual(to);
+				const distance = Math.hypot(to.x - from.x, to.y - from.y);
+				if (distance < 1) {
+					expect(points).toHaveLength(1);
+					return;
+				}
+				expect(points).toHaveLength(Math.max(1, Math.round(travelMs(distance, pace) / STEP_MS)));
+				const bow = Math.min(40, distance * 0.08);
+				for (const p of points) {
+					expect(offSegment(p, from, to)).toBeLessThanOrEqual(bow + 1e-6);
+				}
+			})
+		);
 	});
 });
