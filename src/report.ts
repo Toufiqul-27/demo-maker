@@ -309,7 +309,7 @@ function writeShare(runDir: string, shareDir: string, data: ReportData) {
 
 const playerDir = path.join(import.meta.dirname, 'player');
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
 	text.replace(
 		/[&<>"]/g,
 		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!

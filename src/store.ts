@@ -13,7 +13,7 @@ import {
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 
-import type { Verdict } from './report.ts';
+import { escapeHtml, type Verdict } from './report.ts';
 
 /**
  * The store keeps demos outside any repository:
@@ -311,12 +311,6 @@ export function writeStatus(
 		writeAtomic(path.join(dir, 'status.js'), `window.DEMO_STATUS = ${json};\n`);
 	}
 }
-
-const escapeHtml = (text: string) =>
-	text.replace(
-		/[&<>"]/g,
-		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!
-	);
 
 const verdictText = (verdict?: Verdict) =>
 	verdict
