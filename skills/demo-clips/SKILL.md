@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.0.0'
+  library_version: '0.2.0'
 ---
 
 # Demo clips
@@ -119,7 +119,8 @@ skill says if its runner does.
 | `demo.stop(name, opts)`                        | A hold with caption and highlight; a still and an ARIA snapshot                                               |
 | `demo.wait(ms)`                                | Real time that playback does not skip                                                                         |
 
-Every action but `wait` takes `caption`, and all but `goto` and `wait` take `pace`. A stop takes `caption`, `highlight`
+Every action but `wait` takes `caption`, and all but `goto` and `wait` take `pace`. The first `goto` opens the
+clip, so its caption does not show. A stop takes `caption`, `highlight`
 (locators; each match gets a box, a missing one draws nothing), `wait`,
 `pause`, `reason` and `mask` (locators to paint over in the still). The script
 takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
@@ -130,7 +131,15 @@ takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
   and unique; they are internal and never shown outside.
 - Find elements by role and accessible name. A strict locator that matches two
   elements fails the side: add `.first()` only when the two are the same
-  control.
+  control. A failed side makes the command exit with 1 and print the error
+  with the locator it waited for; the clip ends where the side failed. Never
+  take an exit code of 0 on trust from an older version: read the stops it
+  printed.
+- A page that renders late after its load: wait for what the stop shows
+  (`await page.getByRole('heading', { name: '…' }).waitFor()`) before the stop.
+  A stop waits for the network, not for the app's own render.
+- A phone layout often hides navigation in a menu or moves it into cards:
+  branch on `demo.device`, and try the phone steps before a full run.
 - Use the `demo.*` actions for everything the viewer must see, so the cursor
   shows. Use `demo.page` for locators, reads and waits.
 - Captions are short and in sentence case, with no internal names, ids or
@@ -158,7 +167,17 @@ demo-maker report runs/two     # rebuild after editing stops.json next to the sc
 changes a stop's `wait`, `pause`, `caption` or `reason` with no new recording.
 For a change, `record` records `before`, `before2` (a second before run that
 masks live-data noise in the diffs; `--no-noise-run` skips it) and `after`.
-`compare` is another name for `record`.
+`compare` is another name for `record`. `--device phone` records on a phone
+screen with touch, as a run of its own.
+
+The clips are AV1 by default: the smallest files. Safari plays AV1 only on
+Apple devices with AV1 hardware, so for clips that go to a wide public
+audience, record with `--codec h264` (larger files that every browser plays).
+Follow the project's choice when it has one.
+
+A run records into `<out>.new`, and replaces `<out>` only when it is done. A
+failed run goes to `<out>.failed` and the command exits with 1, so `<out>`
+keeps the last good report. `--out` must be empty, new, or an earlier run.
 
 ## Read the report
 

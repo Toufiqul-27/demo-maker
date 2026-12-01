@@ -1,10 +1,15 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
 import {
 	branchSlug,
+	demoDir,
 	demoHome,
 	markMerged,
 	readMeta,
@@ -37,7 +42,20 @@ describe('store', () => {
 		expect(runKey('a1b2c3d4e5', 'f6e7d8c9b0')).toBe('a1b2c3d-f6e7d8c');
 		expect(branchSlug('feat/team-levels')).toBe('feat--team-levels');
 		expect(branchSlug('feat/x')).not.toBe(branchSlug('feat-x'));
+		expect(branchSlug('feat/x')).not.toBe(branchSlug('feat--x'));
+		expect(branchSlug('a-/b')).not.toBe(branchSlug('a/-b'));
 		expect(demoHome({ DEMO_HOME: '/x' })).toBe('/x');
+	});
+
+	it('keeps a branch named only of dots inside the store home', () => {
+		const home = tempDir('demo-store-');
+		for (const branch of ['.', '..', '...', '']) {
+			const dir = demoDir(home, branch);
+			expect(path.dirname(dir)).toBe(home);
+			expect(path.basename(dir)).not.toMatch(/^\.*$/);
+			recordRun(home, branch, run('k1'));
+			expect(readMeta(home, branch)!.branch).toBe(branch);
+		}
 	});
 
 	it('adds runs and replaces a run with the same key', () => {
@@ -56,8 +74,53 @@ describe('store', () => {
 	it('keeps two branches with similar names apart', () => {
 		const home = tempDir('demo-store-');
 		recordRun(home, 'feat/x', run('k1'));
-		expect(markMerged(home, 'feat-x', { sha: 'm', tree: 't', pr: 9 })).toBeUndefined();
+		expect(markMerged(home, 'feat--x', { sha: 'm', tree: 't', pr: 9 })).toBeUndefined();
+		recordRun(home, 'feat--x', run('k2'));
+		markMerged(home, 'feat--x', { sha: 'm', tree: 't', pr: 9 });
+		expect(readMeta(home, 'feat/x')!.runs.map(r => r.key)).toEqual(['k1']);
 		expect(readMeta(home, 'feat/x')!.merged).toBeUndefined();
+		expect(readMeta(home, 'feat--x')!.runs.map(r => r.key)).toEqual(['k2']);
+		expect(readMeta(home, 'feat--x')!.merged?.pr).toBe(9);
+	});
+
+	it('keeps using the folders of a store made with the older slugs', () => {
+		const home = tempDir('demo-store-');
+		// The older slug of both `feat--x` and `feat/x` was `feat--x`, and that of
+		// `feat/ü` was `feat---`.
+		const old = (folder: string, branch: string) => {
+			mkdirSync(path.join(home, folder));
+			writeFileSync(
+				path.join(home, folder, 'meta.json'),
+				JSON.stringify({ branch, runs: [run('old')] })
+			);
+		};
+		old('feat--x', 'feat--x');
+		old('feat---', 'feat/ü');
+		recordRun(home, 'feat--x', run('k1'));
+		recordRun(home, 'feat/ü', run('k1'));
+		expect(demoDir(home, 'feat--x')).toBe(path.join(home, 'feat--x'));
+		expect(demoDir(home, 'feat/ü')).toBe(path.join(home, 'feat---'));
+		expect(readMeta(home, 'feat/ü')!.runs.map(r => r.key)).toEqual(['old', 'k1']);
+
+		recordRun(home, 'feat/x', run('k2'));
+		expect(demoDir(home, 'feat/x')).not.toBe(path.join(home, 'feat--x'));
+		expect(readMeta(home, 'feat/x')!.runs.map(r => r.key)).toEqual(['k2']);
+		expect(readMeta(home, 'feat--x')!.runs.map(r => r.key)).toEqual(['old', 'k1']);
+		const html = readFileSync(writeIndex(home), 'utf8');
+		expect(html).toContain(`${path.basename(demoDir(home, 'feat/x'))}/runs/k2/report/index.html`);
+		expect(html).toContain('feat---/runs/k1/report/index.html');
+	});
+
+	it('refuses a folder that holds the demo of another branch', () => {
+		const home = tempDir('demo-store-');
+		const dir = demoDir(home, 'feat--y');
+		mkdirSync(dir);
+		writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ branch: 'other', runs: [] }));
+		expect(demoDir(home, 'feat--y')).toBe(dir);
+		expect(readMeta(home, 'feat--y')).toBeUndefined();
+		expect(() => recordRun(home, 'feat--y', run('k1'))).toThrow(`${dir} holds the demo of other`);
+		expect(markMerged(home, 'feat--y', { sha: 'm', tree: 't' })).toBeUndefined();
+		expect(JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8')).branch).toBe('other');
 	});
 
 	it('gives no stale warning for a run of explicit commits', () => {
@@ -75,19 +138,26 @@ describe('store', () => {
 		});
 	});
 
-	it('marks the run whose trial tree equals the merge tree as merged', () => {
+	it('marks the run whose tree equals the merge tree as merged', () => {
 		const home = tempDir('demo-store-');
 		recordRun(home, 'feat/a', run('k1', { tree: 'old' }));
 		recordRun(home, 'feat/a', run('k2', { tree: 'merged-tree' }));
-		const meta = markMerged(home, 'feat/a', {
+		recordRun(home, 'feat/a', run('k3', { tree: 'merged-tree', trial: false }));
+		markMerged(home, 'feat/a', {
 			sha: 'm'.repeat(40),
 			tree: 'merged-tree',
 			pr: 1504,
-		})!;
-		expect(meta.runs.map(r => r.asMerged)).toEqual([false, true]);
-		expect(statusOf(meta, meta.runs[1]).merged).toBe(
-			'Merged (#1504) as shown: the merge has the tree of this run.'
-		);
+		});
+		// A run of the merge's own commit, recorded after the merge.
+		recordRun(home, 'feat/a', run('k4', { tree: 'merged-tree', trial: false, explicit: true }));
+		const meta = readMeta(home, 'feat/a')!;
+		const asShown = 'Merged (#1504) as shown: the merge has the tree of this run.';
+		expect(meta.runs.map(r => statusOf(meta, r).merged === asShown)).toEqual([
+			false,
+			true,
+			true,
+			true,
+		]);
 		expect(statusOf(meta, meta.runs[0]).merged).toContain('main moved after this run');
 		expect(markMerged(home, 'feat/none', { sha: 'x', tree: 'y' })).toBeUndefined();
 	});
@@ -100,6 +170,69 @@ describe('store', () => {
 		expect(readFileSync(path.join(runDir(home, 'feat/a', 'k1'), 'status.js'), 'utf8')).toBe(
 			'window.DEMO_STATUS = {"stale":["main"]};\n'
 		);
+	});
+
+	it('lists the other demos when one meta file does not parse', () => {
+		const home = tempDir('demo-store-');
+		recordRun(home, 'feat/good', run('k1', { title: 'Good' }));
+		mkdirSync(path.join(home, 'torn'));
+		writeFileSync(path.join(home, 'torn', 'meta.json'), '{"branch": "feat/torn", "ru');
+		mkdirSync(path.join(home, 'empty'));
+		writeFileSync(path.join(home, 'empty', 'meta.json'), '');
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			expect(readFileSync(writeIndex(home), 'utf8')).toContain('>Good<');
+			expect(warn.mock.calls.map(call => String(call[0]).split(':')[1])).toEqual(
+				expect.arrayContaining([' skipped torn', ' skipped empty'])
+			);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it('loses no run when several processes record runs at once', async () => {
+		const home = tempDir('demo-store-');
+		const store = fileURLToPath(new URL('../store.ts', import.meta.url));
+		const writer = path.join(home, 'writer.mjs');
+		writeFileSync(
+			writer,
+			`import { recordRun } from ${JSON.stringify(store)};
+const [home, writer] = process.argv.slice(2);
+for (let i = 0; i < 50; i++) {
+	recordRun(home, 'feat/busy', { key: writer + '-' + i, main: 'a', branch: 'b', after: 'c', tree: 't', trial: true, at: '2026-11-30T10:00:00Z', title: 'Busy' });
+}
+`
+		);
+		await Promise.all(
+			Array.from({ length: 8 }, (_, index) =>
+				promisify(execFile)(process.execPath, [writer, home, `w${index}`])
+			)
+		);
+		const meta = JSON.parse(
+			readFileSync(path.join(demoDir(home, 'feat/busy'), 'meta.json'), 'utf8')
+		) as { runs: RunMeta[] };
+		expect(meta.runs).toHaveLength(400);
+		expect(readdirSync(demoDir(home, 'feat/busy'))).toEqual(['meta.json']);
+	});
+
+	it('takes over the lock of a process that is gone, or of one that is too old', () => {
+		const home = tempDir('demo-store-');
+		recordRun(home, 'feat/a', run('k1'));
+		const lock = path.join(demoDir(home, 'feat/a'), 'meta.json.lock');
+		const gone = Number(
+			execFileSync(process.execPath, ['-p', 'process.pid'], { encoding: 'utf8' })
+		);
+		writeFileSync(lock, `${hostname()} ${gone} token`);
+		recordRun(home, 'feat/a', run('k2'));
+		writeFileSync(lock, `${hostname()} ${process.ppid} token`);
+		utimesSync(lock, 0, 0);
+		recordRun(home, 'feat/a', run('k3'));
+		writeFileSync(lock, '');
+		utimesSync(lock, 0, 0);
+		markMerged(home, 'feat/a', { sha: 'm', tree: 't' });
+		expect(readMeta(home, 'feat/a')!.runs.map(r => r.key)).toEqual(['k1', 'k2', 'k3']);
+		expect(readMeta(home, 'feat/a')!.merged?.sha).toBe('m');
+		expect(readdirSync(demoDir(home, 'feat/a'))).toEqual(['meta.json']);
 	});
 
 	it('lists every demo, newest first, with escaped titles', () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
@@ -74,11 +75,25 @@ const readTimeline = (dir: string): Timeline | undefined => {
 	return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Timeline) : undefined;
 };
 
+/**
+ * Only these fields: a stops.json is hand-edited, and a `name` or `still` in it
+ * would become a file path.
+ */
+const OVERRIDABLE = ['wait', 'pause', 'caption', 'reason'] as const;
+
 const applyOverrides = (timeline: Timeline, overrides: StopOverrides): Timeline => ({
 	...timeline,
-	events: timeline.events.map(event =>
-		event.type === 'stop' && overrides[event.name] ? { ...event, ...overrides[event.name] } : event
-	),
+	events: timeline.events.map(event => {
+		const override = event.type === 'stop' ? overrides[event.name] : undefined;
+		// A hand-edited stops.json can hold anything; only an object changes a stop.
+		if (event.type !== 'stop' || typeof override !== 'object' || override === null) {
+			return event;
+		}
+		const picked = Object.fromEntries(
+			OVERRIDABLE.filter(key => key in override).map(key => [key, override[key]])
+		);
+		return { ...event, ...picked };
+	}),
 });
 
 /** The stops of both sides in one order: after's order, with before-only stops after their predecessor. */
@@ -123,14 +138,6 @@ export interface BuildOptions {
 export async function buildReport(options: BuildOptions): Promise<string> {
 	const { runDir, overrides = {} } = options;
 	// A rebuilt report keeps the commits and label of the run that made it.
-	const runFile = path.join(runDir, 'run.json');
-	const run: RunInfo =
-		options.run ??
-		(existsSync(runFile) ? (JSON.parse(readFileSync(runFile, 'utf8')) as RunInfo) : {});
-	writeFileSync(runFile, JSON.stringify(run));
-	const reportDir = path.join(runDir, 'report');
-	mkdirSync(path.join(reportDir, 'diff'), { recursive: true });
-
 	const before = readTimeline(path.join(runDir, 'before'));
 	const before2 = readTimeline(path.join(runDir, 'before2'));
 	const after = readTimeline(path.join(runDir, 'after'));
@@ -139,13 +146,26 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 	let sideNames: string[];
 	if (compare) {
 		sideNames = ['before', 'after'];
+	} else if (before || before2) {
+		// Not a single clip of before: the after side of a comparison is missing.
+		throw new Error(`${runDir} has a before side and no after/timeline.json: record after again`);
 	} else {
-		const only = ['after', 'before', 'demo'].find(name => readTimeline(path.join(runDir, name)));
+		const only = ['after', 'demo'].find(name => readTimeline(path.join(runDir, name)));
 		if (!only) {
-			throw new Error(`no side with a timeline.json in ${runDir}`);
+			throw new Error(`${runDir} is not a run: it has no side with a timeline.json`);
 		}
 		sideNames = [only];
 	}
+
+	const runFile = path.join(runDir, 'run.json');
+	const run: RunInfo =
+		options.run ??
+		(existsSync(runFile) ? (JSON.parse(readFileSync(runFile, 'utf8')) as RunInfo) : {});
+	writeFileSync(runFile, JSON.stringify(run));
+	const reportDir = path.join(runDir, 'report');
+	// A diff image of an older build would stay beside the new ones.
+	rmSync(path.join(reportDir, 'diff'), { recursive: true, force: true });
+	mkdirSync(path.join(reportDir, 'diff'), { recursive: true });
 
 	const sides: ReportSide[] = sideNames.map(name => {
 		const timeline = applyOverrides(readTimeline(path.join(runDir, name))!, overrides);
@@ -246,7 +266,11 @@ function writeShare(runDir: string, shareDir: string, data: ReportData) {
 	const alias = new Map(data.rows.map((row, i) => [row.name, `s${i + 1}`]));
 	const sides = data.sides.map(side => {
 		const video = `${side.name}.mp4`;
-		copyFileSync(path.join(runDir, side.name, side.timeline.video), path.join(shareDir, video));
+		const source = path.join(runDir, side.name, side.timeline.video);
+		// A side that failed before its first frame has no clip; its failure is the news.
+		if (existsSync(source)) {
+			copyFileSync(source, path.join(shareDir, video));
+		}
 		const events = side.timeline.events
 			.filter(event => event.type !== 'fail')
 			.map(event =>
@@ -285,7 +309,7 @@ function writeShare(runDir: string, shareDir: string, data: ReportData) {
 
 const playerDir = path.join(import.meta.dirname, 'player');
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
 	text.replace(
 		/[&<>"]/g,
 		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!
@@ -296,11 +320,17 @@ export function reportHtml(data: ReportData): string {
 	const js = stripTypeScriptTypes(readFileSync(path.join(playerDir, 'player.ts'), 'utf8'));
 	// `<` inside JSON would let a caption close the script element.
 	const json = JSON.stringify(data).replace(/</g, '\\u003c');
+	// The share page goes to people outside the team: if an escape ever fails,
+	// no script but the player's own runs. The report page also loads
+	// ../status.js, and a file:// page has no origin for 'self' to name.
+	const csp = data.share
+		? `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${createHash('sha256').update(js).digest('base64')}'; object-src 'none'; base-uri 'none'; form-action 'none'">\n`
+		: '';
 	return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+${csp}<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(data.title)}</title>
 <style>${css}</style>
 </head>

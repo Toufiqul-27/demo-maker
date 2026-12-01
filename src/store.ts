@@ -1,8 +1,19 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	unlinkSync,
+	writeFileSync,
+} from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 
-import type { Verdict } from './report.ts';
+import { escapeHtml, type Verdict } from './report.ts';
 
 /**
  * The store keeps demos outside any repository:
@@ -16,11 +27,30 @@ export const demoHome = (env: NodeJS.ProcessEnv = process.env) =>
 	env.DEMO_HOME ?? path.join(homedir(), 'demos');
 
 /**
- * A folder name for a branch. `/` becomes `--`, so `feat/x` and `feat-x` keep
- * apart; the meta also names its branch, and a mismatch is refused.
+ * Segments of letters, digits, `.` and `_`, joined by single `-`, separated by
+ * `/`. For these names `/` -> `--` can be undone, so two of them never share a
+ * slug.
+ */
+const PLAIN_BRANCH =
+	/^(?=.{1,100}$)[A-Za-z0-9._]+(?:-[A-Za-z0-9._]+)*(?:\/[A-Za-z0-9._]+(?:-[A-Za-z0-9._]+)*)*$/;
+
+const legacySlug = (branch: string) =>
+	branch.replace(/\//g, '--').replace(/[^A-Za-z0-9._-]+/g, '-');
+
+/** A plain slug never holds `---`, so a hashed slug never equals a plain one. */
+const hashedSlug = (branch: string) =>
+	`${(legacySlug(branch) || 'branch').slice(0, 80)}---${createHash('sha256').update(branch).digest('hex').slice(0, 10)}`;
+
+/** A folder name made only of dots would name the store home or its parent. */
+const isPlain = (branch: string) => PLAIN_BRANCH.test(branch) && !/^\.+$/.test(branch);
+
+/**
+ * A folder name for a branch. A plain name maps `/` to `--` (`feat/x` ->
+ * `feat--x`); any other name gets a hash of the full name, so `feat--x` and
+ * `feat/x` keep apart.
  */
 export const branchSlug = (branch: string) =>
-	branch.replace(/\//g, '--').replace(/[^A-Za-z0-9._-]+/g, '-');
+	isPlain(branch) ? legacySlug(branch) : hashedSlug(branch);
 
 export const runKey = (main: string, branch: string) => `${main.slice(0, 7)}-${branch.slice(0, 7)}`;
 
@@ -37,6 +67,10 @@ export interface RunMeta {
 	at: string;
 	title: string;
 	verdict?: Verdict;
+	/**
+	 * @deprecated Older stores hold it. A run recorded after the merge has none,
+	 * so `statusOf` compares `tree` with the merge tree.
+	 */
 	asMerged?: boolean;
 }
 
@@ -46,14 +80,135 @@ export interface DemoMeta {
 	merged?: { sha: string; tree: string; pr?: number; at: string };
 }
 
-export const demoDir = (home: string, branch: string) => path.join(home, branchSlug(branch));
+function readMetaFile(dir: string): DemoMeta | undefined {
+	const file = path.join(dir, 'meta.json');
+	if (!existsSync(file)) {
+		return undefined;
+	}
+	const meta = JSON.parse(readFileSync(file, 'utf8')) as DemoMeta;
+	if (typeof meta?.branch !== 'string' || !Array.isArray(meta.runs)) {
+		throw new Error(`${file} is not the meta of a demo`);
+	}
+	return meta;
+}
+
+/** The branch whose demo the folder holds; undefined when none or unreadable. */
+function ownerOf(dir: string): string | undefined {
+	try {
+		return readMetaFile(dir)?.branch;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The folder of the demo of `branch`. The folder of an older store (whose
+ * slugs could collide) stays in use while it holds the branch. A plain slug
+ * that holds another branch gives way to the hashed slug.
+ */
+export function demoDir(home: string, branch: string): string {
+	const preferred = path.join(home, branchSlug(branch));
+	const legacy = legacySlug(branch);
+	const candidates = [
+		preferred,
+		path.join(home, hashedSlug(branch)),
+		...(legacy && !/^\.+$/.test(legacy) ? [path.join(home, legacy)] : []),
+	];
+	const owned = candidates.find(dir => ownerOf(dir) === branch);
+	if (owned) {
+		return owned;
+	}
+	const owner = ownerOf(preferred);
+	return owner === undefined || owner === branch ? preferred : candidates[1];
+}
 
 export const runDir = (home: string, branch: string, key: string) =>
 	path.join(demoDir(home, branch), 'runs', key);
 
-function readMetaFile(dir: string): DemoMeta | undefined {
-	const file = path.join(dir, 'meta.json');
-	return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as DemoMeta) : undefined;
+/** A reader sees the old file or the new one, never a part of one. */
+function writeAtomic(file: string, data: string) {
+	const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(temp, data);
+		renameSync(temp, file);
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
+	}
+}
+
+/** The critical section is one small read and write; a lock this old has a hung or reused holder. */
+const LOCK_STALE_MS = 30_000;
+
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+function isAlive(pid: number) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return errorCode(error) === 'EPERM';
+	}
+}
+
+function readLock(file: string) {
+	try {
+		return { text: readFileSync(file, 'utf8'), age: Date.now() - statSync(file).mtimeMs };
+	} catch (error) {
+		if (errorCode(error) === 'ENOENT') {
+			return undefined;
+		}
+		throw error;
+	}
+}
+
+/**
+ * The lock names its host and pid. A crashed holder leaves the file: a holder
+ * on this host that is gone, or a lock older than LOCK_STALE_MS, is taken over.
+ * An empty file is a holder between create and write, so only its age counts.
+ */
+function isStale({ text, age }: { text: string; age: number }) {
+	const [host, pid] = text.split(' ');
+	return age > LOCK_STALE_MS || (host === hostname() && Number(pid) > 0 && !isAlive(Number(pid)));
+}
+
+/** Runs `body` while this process holds the lock of the demo folder. */
+function withLock<T>(dir: string, body: () => T): T {
+	const file = path.join(dir, 'meta.json.lock');
+	const token = `${hostname()} ${process.pid} ${randomUUID()}`;
+	for (;;) {
+		try {
+			writeFileSync(file, token, { flag: 'wx' });
+			break;
+		} catch (error) {
+			if (errorCode(error) !== 'EEXIST') {
+				throw error;
+			}
+		}
+		const held = readLock(file);
+		if (held && isStale(held)) {
+			// Two waiters can judge the same lock stale. Reading the token again
+			// right before the delete keeps the second one from deleting the new
+			// lock of the first, except in a window of a few microseconds.
+			if (readLock(file)?.text === held.text) {
+				rmSync(file, { force: true });
+			}
+			continue;
+		}
+		if (held) {
+			sleep(5 + Math.random() * 20);
+		}
+	}
+	try {
+		return body();
+	} finally {
+		// A holder whose lock was taken over as stale must not delete the new one.
+		if (readLock(file)?.text === token) {
+			unlinkSync(file);
+		}
+	}
 }
 
 /** The demo of `branch`. A folder that holds the demo of another branch is not it. */
@@ -62,41 +217,47 @@ export function readMeta(home: string, branch: string): DemoMeta | undefined {
 	return meta?.branch === branch ? meta : undefined;
 }
 
-function writeMeta(home: string, meta: DemoMeta) {
-	const dir = demoDir(home, meta.branch);
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(path.join(dir, 'meta.json'), `${JSON.stringify(meta, null, '\t')}\n`);
-}
+const writeMeta = (dir: string, meta: DemoMeta) =>
+	writeAtomic(path.join(dir, 'meta.json'), `${JSON.stringify(meta, null, '\t')}\n`);
 
-/** Adds a run, or replaces the run with the same key. */
+/** Adds a run, or replaces the run with the same key. Safe to call from several processes at once. */
 export function recordRun(home: string, branch: string, run: RunMeta): DemoMeta {
-	const other = readMetaFile(demoDir(home, branch));
-	if (other && other.branch !== branch) {
-		throw new Error(`${demoDir(home, branch)} holds the demo of ${other.branch}`);
-	}
-	const meta = other ?? { branch, runs: [] };
-	meta.runs = [...meta.runs.filter(other => other.key !== run.key), run];
-	writeMeta(home, meta);
-	return meta;
+	const dir = demoDir(home, branch);
+	mkdirSync(dir, { recursive: true });
+	return withLock(dir, () => {
+		const other = readMetaFile(dir);
+		if (other && other.branch !== branch) {
+			throw new Error(`${dir} holds the demo of ${other.branch}`);
+		}
+		const meta = other ?? { branch, runs: [] };
+		meta.runs = [...meta.runs.filter(other => other.key !== run.key), run];
+		writeMeta(dir, meta);
+		return meta;
+	});
 }
 
 /**
- * Records the merge of the branch. A run whose trial tree equals the merge
- * tree showed exactly what merged.
+ * Records the merge of the branch. A run whose tree equals the merge tree
+ * showed exactly what merged.
  */
 export function markMerged(
 	home: string,
 	branch: string,
 	merge: { sha: string; tree: string; pr?: number }
 ): DemoMeta | undefined {
-	const meta = readMeta(home, branch);
-	if (!meta) {
+	const dir = demoDir(home, branch);
+	if (!readMeta(home, branch)) {
 		return undefined;
 	}
-	meta.merged = { ...merge, at: new Date().toISOString() };
-	meta.runs = meta.runs.map(run => ({ ...run, asMerged: run.tree === merge.tree }));
-	writeMeta(home, meta);
-	return meta;
+	return withLock(dir, () => {
+		const meta = readMetaFile(dir);
+		if (meta?.branch !== branch) {
+			return undefined;
+		}
+		meta.merged = { ...merge, at: new Date().toISOString() };
+		writeMeta(dir, meta);
+		return meta;
+	});
 }
 
 export interface RunStatus {
@@ -112,9 +273,10 @@ export function statusOf(
 	if (meta.merged) {
 		const pr = meta.merged.pr ? ` (#${meta.merged.pr})` : '';
 		return {
-			merged: run.asMerged
-				? `Merged${pr} as shown: the merge has the tree of this run.`
-				: `Merged${pr} in ${meta.merged.sha.slice(0, 7)}; main moved after this run.`,
+			merged:
+				run.tree === meta.merged.tree
+					? `Merged${pr} as shown: the merge has the tree of this run.`
+					: `Merged${pr} in ${meta.merged.sha.slice(0, 7)}; main moved after this run.`,
 		};
 	}
 	if (run.explicit) {
@@ -146,15 +308,9 @@ export function writeStatus(
 			continue;
 		}
 		const json = JSON.stringify(statusOf(meta, run, current)).replace(/</g, '\\u003c');
-		writeFileSync(path.join(dir, 'status.js'), `window.DEMO_STATUS = ${json};\n`);
+		writeAtomic(path.join(dir, 'status.js'), `window.DEMO_STATUS = ${json};\n`);
 	}
 }
-
-const escapeHtml = (text: string) =>
-	text.replace(
-		/[&<>"]/g,
-		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!
-	);
 
 const verdictText = (verdict?: Verdict) =>
 	verdict
@@ -170,24 +326,34 @@ const verdictText = (verdict?: Verdict) =>
 				.join(', ')
 		: 'Single clip';
 
+/** A folder whose meta does not parse is left out, so one bad file hides no other demo. */
+function readListed(home: string, folder: string): DemoMeta | undefined {
+	try {
+		return readMetaFile(path.join(home, folder));
+	} catch (error) {
+		console.warn(`demo-maker: skipped ${folder}: ${(error as Error).message}`);
+		return undefined;
+	}
+}
+
 /** Lists every demo in the store, newest run first. */
 export function writeIndex(home: string): string {
 	mkdirSync(home, { recursive: true });
-	const metas = readdirSync(home, { withFileTypes: true })
+	const demos = readdirSync(home, { withFileTypes: true })
 		.filter(entry => entry.isDirectory())
-		.map(entry => readMetaFile(path.join(home, entry.name)))
-		.filter((meta): meta is DemoMeta => Boolean(meta && meta.runs.length));
+		.map(entry => ({ folder: entry.name, meta: readListed(home, entry.name) }))
+		.filter((demo): demo is { folder: string; meta: DemoMeta } => Boolean(demo.meta?.runs.length));
 	const latest = (meta: DemoMeta) => meta.runs.reduce((a, b) => (a.at > b.at ? a : b));
-	metas.sort((a, b) => (latest(a).at < latest(b).at ? 1 : -1));
-	const rows = metas.map(meta => {
+	demos.sort((a, b) => (latest(a.meta).at < latest(b.meta).at ? 1 : -1));
+	const rows = demos.map(({ folder, meta }) => {
 		const run = latest(meta);
-		const slug = branchSlug(meta.branch);
+		const href = (key: string) => escapeHtml(`${folder}/runs/${key}/report/index.html`);
 		const state = meta.merged ? `Merged${meta.merged.pr ? ` #${meta.merged.pr}` : ''}` : 'Open';
 		const older = meta.runs
 			.filter(other => other !== run)
-			.map(other => `<a href="${slug}/runs/${other.key}/report/index.html">${other.key}</a>`)
+			.map(other => `<a href="${href(other.key)}">${escapeHtml(other.key)}</a>`)
 			.join(' ');
-		return `<tr><td><a href="${slug}/runs/${run.key}/report/index.html">${escapeHtml(run.title)}</a></td>
+		return `<tr><td><a href="${href(run.key)}">${escapeHtml(run.title)}</a></td>
 <td><code>${escapeHtml(meta.branch)}</code></td><td>${state}</td><td>${escapeHtml(verdictText(run.verdict))}</td>
 <td>${run.at.slice(0, 16).replace('T', ' ')}</td><td>${older}</td></tr>`;
 	});
@@ -208,6 +374,6 @@ code { font-size: 12px; }
 </body></html>
 `;
 	const file = path.join(home, 'index.html');
-	writeFileSync(file, html);
+	writeAtomic(file, html);
 	return file;
 }

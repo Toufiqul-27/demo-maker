@@ -187,6 +187,9 @@ describe('player', () => {
 			await page.waitForTimeout(40);
 		}
 		expect(sawWaiting).toBe(true);
+		await expect
+			.poll(() => page.locator('[aria-live]').textContent())
+			.toContain('Waiting for after.');
 		await page.close();
 	}, 60_000);
 
@@ -220,10 +223,10 @@ describe('player', () => {
 			.locator('.segment-item')
 			.evaluateAll(items => items.map(item => item.getBoundingClientRect().width));
 		expect(new Set(widths.map(width => Math.round(width))).size).toBeGreaterThan(1);
-		const tip = await page
-			.getByRole('button', { name: 'saved', exact: true })
-			.getAttribute('data-tip');
-		expect(tip).toBe('1. Override caption');
+		await page.getByRole('button', { name: 'saved', exact: true }).hover();
+		await expect(page.locator('.tip:not([hidden])').textContent()).resolves.toBe(
+			'1. Override caption'
+		);
 		await page.close();
 	}, 60_000);
 
@@ -347,9 +350,17 @@ describe('player', () => {
 		expect(html).not.toContain('status.js');
 		const page = await browser.newPage();
 		await page.goto(`file://${path.join(share, 'index.html')}`);
-		await expect(page.locator('.rows article').count()).resolves.toBe(0);
+		await expect(page.locator('.rows').count()).resolves.toBe(0);
+		await expect(page.locator('main').count()).resolves.toBe(1);
 		await expect(page.locator('.segment').first().textContent()).resolves.toBe('1');
-		await page.getByRole('button', { name: 'Override caption' }).click();
+		await expect(page.locator('.transcript li').allTextContents()).resolves.toEqual([
+			'Override caption',
+			'Load the data',
+			'No caption',
+			'No caption',
+			'All done',
+		]);
+		await page.getByRole('button', { name: '1. Override caption', exact: true }).click();
 		await page.locator('.caption', { hasText: 'Override caption' }).first().waitFor();
 		await page.close();
 	}, 60_000);
@@ -357,10 +368,11 @@ describe('player', () => {
 	it('waits at a pause stop until the viewer continues', async () => {
 		const page = await open();
 		await page.getByRole('button', { name: 'end' }).click();
-		const prompt = page.locator('.pause-prompt');
+		const prompt = page.locator('.caption .hint:not([hidden])');
 		await prompt.waitFor();
 		await page.waitForTimeout(1500);
-		await expect(prompt.isVisible()).resolves.toBe(true);
+		await expect(prompt.count()).resolves.toBe(1);
+		// The click on the step gave the player focus, so Space does not press the step again.
 		await page.keyboard.press('Space');
 		await prompt.waitFor({ state: 'hidden' });
 		await page.getByRole('button', { name: 'Replay' }).waitFor({ timeout: 10_000 });
@@ -411,7 +423,7 @@ describe('player', () => {
 		await page.getByRole('button', { name: 'done' }).click();
 		await page.getByRole('button', { name: 'Play' }).click();
 		await page.getByRole('button', { name: 'Replay' }).waitFor({ timeout: 10_000 });
-		await expect(page.locator('.pause-prompt').isVisible()).resolves.toBe(false);
+		await expect(page.locator('.caption .hint:not([hidden])').count()).resolves.toBe(0);
 		await page.close();
 	}, 60_000);
 
@@ -426,6 +438,10 @@ describe('player', () => {
 			page.locator('.caption:not([hidden])', { hasText: 'All done' }).count()
 		).resolves.toBe(2);
 		await expect(done.getAttribute('class')).resolves.toContain('current');
+		// The playhead at the end must not make the timeline scroll: a scroll bar would grow the bar.
+		await expect(
+			page.locator('.timeline-box').evaluate(box => box.scrollWidth - box.clientWidth)
+		).resolves.toBe(0);
 		await page.close();
 	}, 60_000);
 
@@ -469,9 +485,9 @@ describe('player', () => {
 		const page = await open();
 		await page.getByRole('button', { name: 'Full screen' }).click();
 		await page.getByRole('button', { name: 'Exit full screen' }).waitFor();
-		await expect(page.evaluate(() => document.fullscreenElement?.className)).resolves.toBe(
-			'player'
-		);
+		await expect(
+			page.evaluate(() => document.fullscreenElement?.classList.contains('player'))
+		).resolves.toBe(true);
 		await page.close();
 	}, 60_000);
 
@@ -498,6 +514,159 @@ describe('player', () => {
 			'Tap play to continue'
 		);
 		await page.locator('.caption .hint .touch').first().waitFor();
+		await expect(page.locator('.caption .hint:not([hidden])').count()).resolves.toBe(1);
+		await context.close();
+	}, 60_000);
+
+	it('lists every caption in a transcript, and says each new caption once', async () => {
+		const page = await open();
+		await expect(page.locator('main').count()).resolves.toBe(1);
+		await expect(page.locator('.transcript li').allTextContents()).resolves.toEqual([
+			'savedOverride caption',
+			'loadedLoad the data',
+			'only-after',
+			'end',
+			'doneAll done',
+		]);
+		const live = page.locator('[aria-live]');
+		await expect(live.count()).resolves.toBe(1);
+		await page.evaluate(() => {
+			const said: string[] = [];
+			(window as unknown as { said: string[] }).said = said;
+			const region = document.querySelector('[aria-live]')!;
+			new MutationObserver(() => said.push(region.textContent ?? '')).observe(region, {
+				childList: true,
+			});
+		});
+		await page.keyboard.press('Space');
+		await expect.poll(() => live.textContent(), { timeout: 15_000 }).toContain('Override caption.');
+		await page.getByRole('button', { name: 'Continue' }).waitFor({ timeout: 20_000 });
+		const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
+		// Both sides show each caption: it is said once.
+		expect(said.filter(text => text.includes('Load the data.'))).toHaveLength(1);
+		expect(said.filter(text => text.includes('Override caption.'))).toHaveLength(1);
+		await page.close();
+	}, 60_000);
+
+	it('says the prompt at a pause stop', async () => {
+		const page = await open();
+		await page.getByRole('button', { name: 'end' }).click();
+		await expect
+			.poll(() => page.locator('[aria-live]').textContent())
+			.toBe('Press Space to continue.');
+		await page.close();
+	}, 60_000);
+
+	it('lets Space and Enter activate a focused button, not the playback', async () => {
+		const page = await open();
+		const next = page.getByRole('button', { name: 'Next stop' });
+		await next.focus();
+		await page.keyboard.press('Space');
+		const saved = page.getByRole('button', { name: 'saved', exact: true });
+		await expect(saved.getAttribute('aria-current')).resolves.toBe('step');
+		await page.keyboard.press('Enter');
+		const loaded = page.getByRole('button', { name: 'loaded', exact: true });
+		await expect(loaded.getAttribute('aria-current')).resolves.toBe('step');
+		await expect(saved.getAttribute('aria-current')).resolves.toBe(null);
+		await page.getByRole('button', { name: 'done', exact: true }).focus();
+		await page.keyboard.press('Space');
+		await expect(
+			page.getByRole('button', { name: 'done', exact: true }).getAttribute('aria-current')
+		).resolves.toBe('step');
+		await page.getByRole('button', { name: 'Play' }).waitFor();
+		await expect(lanes(page)).resolves.toMatchObject([{ paused: true }, { paused: true }]);
+		const summary = page.locator('summary').first();
+		await summary.focus();
+		await page.keyboard.press('Space');
+		await expect
+			.poll(() => summary.evaluate(element => element.parentElement!.hasAttribute('open')))
+			.toBe(true);
+		await page.getByRole('button', { name: 'Play' }).waitFor();
+		await page.close();
+	}, 60_000);
+
+	it('ignores the one-key shortcuts outside the player and in its fields', async () => {
+		const page = await open();
+		const speedValue = () => page.getByLabel('Speed').inputValue();
+		await page.locator('summary').first().focus();
+		await page.keyboard.press('>');
+		await page.keyboard.press('f');
+		await page.keyboard.press('ArrowRight');
+		await expect(speedValue()).resolves.toBe('1');
+		await expect(page.evaluate(() => document.fullscreenElement)).resolves.toBe(null);
+		await expect(page.locator('.segment[aria-current]').count()).resolves.toBe(0);
+		await page.getByLabel('Real time').focus();
+		await page.keyboard.press('<');
+		await expect(speedValue()).resolves.toBe('1');
+		await page.locator('.stage').click();
+		await page.keyboard.press('<');
+		await expect(speedValue()).resolves.toBe('0.75');
+		await page.close();
+	}, 60_000);
+
+	it('links a verdict count to its first stop, and a zero count to nothing', async () => {
+		const page = await open();
+		await expect(page.locator('.verdict a[href="#stop-"]').count()).resolves.toBe(0);
+		await expect(page.locator('.verdict span', { hasText: '0 unchanged' }).count()).resolves.toBe(
+			1
+		);
+		await expect(
+			page.locator('.verdict a', { hasText: '1 explained' }).getAttribute('href')
+		).resolves.toBe('#stop-saved');
+		await page.close();
+	}, 60_000);
+
+	it('keeps many steps inside a phone screen, with full labels and names', async () => {
+		const copy = tempDir('demo-report-many-');
+		cpSync(path.join(runDir, 'after'), path.join(copy, 'demo'), { recursive: true });
+		const file = path.join(copy, 'demo', 'timeline.json');
+		const many = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
+		const [first] = stopsOf(many);
+		const steps = Array.from({ length: 16 }, (_, i) => ({
+			...first,
+			name: `step-${i + 1}`,
+			t: Math.round((many.duration * (i + 1)) / 17),
+			pause: false,
+			caption: i === 1 ? undefined : `Caption ${i + 1}`,
+		}));
+		many.events = [...many.events.filter(event => event.type !== 'stop'), ...steps].sort(
+			(a, b) => a.t - b.t
+		);
+		writeFileSync(file, JSON.stringify(many));
+		const report = await buildReport({ runDir: copy });
+		const context = await browser.newContext({
+			viewport: { width: 320, height: 640 },
+			hasTouch: true,
+			isMobile: true,
+		});
+		for (const url of [report, path.join(copy, 'report', 'share', 'index.html')]) {
+			const page = await context.newPage();
+			await page.goto(`file://${url}#step-16`);
+			await expect
+				.poll(() => page.locator('.segment').nth(15).getAttribute('aria-current'))
+				.toBe('step');
+			const layout = await page.evaluate(() => ({
+				sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+				clipped: [...document.querySelectorAll('.segment-label')].filter(
+					label => label.scrollWidth > label.clientWidth && /^\d+$/.test(label.textContent!)
+				).length,
+				transcript: document.querySelectorAll('.transcript li').length,
+			}));
+			expect(layout).toEqual({ sideways: 0, clipped: 0, transcript: 16 });
+			await page.close();
+		}
+		const share = await context.newPage();
+		await share.goto(`file://${path.join(copy, 'report', 'share', 'index.html')}`);
+		const names = await share
+			.locator('.segment')
+			.evaluateAll(buttons =>
+				buttons.map(button => [button.textContent, button.getAttribute('aria-label')])
+			);
+		for (const [label, name] of names) {
+			expect(name!.startsWith(`${label}. `) || name === `Step ${label}`).toBe(true);
+		}
+		expect(names[1]).toEqual(['2', 'Step 2']);
+		await expect(share.locator('.segment').nth(1).getAttribute('data-tip')).resolves.toBe('Step 2');
 		await context.close();
 	}, 60_000);
 });

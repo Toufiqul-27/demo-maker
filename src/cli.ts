@@ -1,5 +1,14 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -8,6 +17,7 @@ import type { Codec } from './media.ts';
 import { runSide } from './recorder.ts';
 import { buildReport, type StopOverrides } from './report.ts';
 import type { DemoScript, Device } from './script.ts';
+import type { Timeline } from './timeline.ts';
 
 const USAGE = `Usage:
   demo-maker run <script.ts> --base <url> --out <run dir> [--side <name>]
@@ -76,6 +86,100 @@ export function scriptOf(runDir: string): string | undefined {
 		: undefined;
 }
 
+const COMMANDS = new Set(['run', 'record', 'compare', 'report']);
+
+/** What a run folder holds. A run replaces the folder, so it may hold nothing else. */
+const RUN_ENTRIES = new Set([...SIDES, 'source.json']);
+
+const SIDE_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The `--codec` value, checked. */
+export function codecOf(value: string | undefined): Codec {
+	if (value !== undefined && value !== 'av1' && value !== 'h264') {
+		throw new Error(`--codec is av1 or h264, not ${value}`);
+	}
+	return value ?? 'av1';
+}
+
+/** The `--side` value of `run`: the name the script sees as `demo.side`. */
+export function sideOf(value: string | undefined): string {
+	const side = value ?? 'demo';
+	if (!SIDE_NAME.test(side)) {
+		throw new Error(`--side is a name such as before or after (a-z, 0-9 and -), not ${side}`);
+	}
+	return side;
+}
+
+/**
+ * Refuses an `--out` that holds something other than a run: the run replaces
+ * the folder, so `--out .` in a project, or a script kept in a run folder,
+ * would go with it. Hidden files such as `.DS_Store` do not count.
+ */
+export function checkOut(runDir: string) {
+	const cwd = process.cwd();
+	if (cwd === runDir || cwd.startsWith(`${runDir}${path.sep}`)) {
+		throw new Error(`--out ${runDir} holds this shell's folder: run from outside it`);
+	}
+	if (!existsSync(runDir)) {
+		return;
+	}
+	const other = readdirSync(runDir).filter(
+		entry => !entry.startsWith('.') && !RUN_ENTRIES.has(entry)
+	);
+	if (other.length > 0) {
+		throw new Error(
+			`--out ${runDir} holds ${other.join(', ')}, which a run does not make: pick an empty folder, or the folder of an earlier run`
+		);
+	}
+}
+
+/** Each failure of the run's sides, in full: the call log names the locator. */
+function failuresOf(runDir: string): string[] {
+	const failures: string[] = [];
+	if (!existsSync(runDir)) {
+		return failures;
+	}
+	for (const side of readdirSync(runDir)) {
+		const file = path.join(runDir, side, 'timeline.json');
+		if (!existsSync(file)) {
+			continue;
+		}
+		const timeline = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
+		// A side cut off mid-write has no events: nothing to report from it.
+		for (const event of timeline.events ?? []) {
+			if (event.type === 'fail') {
+				const detail = event.detail ? `\n${event.detail}` : '';
+				failures.push(
+					`${side} stopped at ${(event.t / 1000).toFixed(1)} s: ${event.message}${detail}`
+				);
+			}
+		}
+	}
+	return failures;
+}
+
+/**
+ * Puts a finished run in place. A failed run does not replace an earlier one:
+ * it goes to `<out>.failed`, and the last good report stays.
+ */
+function settleRun(stage: string, runDir: string, failed: boolean): string {
+	const hadGoodRun =
+		existsSync(path.join(runDir, 'source.json')) && failuresOf(runDir).length === 0;
+	const target = failed && hadGoodRun ? `${runDir}.failed` : runDir;
+	if (target === runDir) {
+		// An older failed run is no longer news once <out> holds a newer run.
+		rmSync(`${runDir}.failed`, { recursive: true, force: true });
+	}
+	const old = `${target}.old`;
+	rmSync(old, { recursive: true, force: true });
+	if (existsSync(target)) {
+		renameSync(target, old);
+	}
+	renameSync(stage, target);
+	rmSync(old, { recursive: true, force: true });
+	return target;
+}
+
 export async function main(argv: string[]) {
 	const { positionals, values } = parseArgs({
 		args: argv,
@@ -96,16 +200,28 @@ export async function main(argv: string[]) {
 		},
 	});
 	const [command, target] = positionals;
-	if (values.help || !command || !target) {
+	if (values.help) {
 		process.stdout.write(`${USAGE}\n`);
-		return command && target ? 0 : 1;
+		return 0;
 	}
-	const codec = (values.codec ?? 'av1') as Codec;
+	if (!command || !target) {
+		process.stderr.write(`${USAGE}\n`);
+		return 1;
+	}
+	if (!COMMANDS.has(command)) {
+		process.stderr.write(`demo: unknown command ${command}\n\n${USAGE}\n`);
+		return 1;
+	}
+	// Every check comes before the first file is touched.
+	const codec = codecOf(values.codec);
 	const device = deviceOf(values.device);
 	const common = { storageState: values['storage-state'], headed: values.headed, codec, device };
 
 	if (command === 'report') {
 		const runDir = path.resolve(target);
+		if (!existsSync(runDir)) {
+			throw new Error(`no run folder at ${runDir}`);
+		}
 		const file = await buildReport({
 			runDir,
 			overrides: readOverrides(values.stops, scriptOf(runDir)),
@@ -116,57 +232,57 @@ export async function main(argv: string[]) {
 	if (!values.out) {
 		throw new Error('--out is required');
 	}
-	const runDir = path.resolve(values.out);
 	const script = await loadScript(target);
-	const overrides = readOverrides(values.stops, target);
-	startRun(runDir, target);
-
+	const sides: { side: string; baseUrl: string; seen: string }[] = [];
 	if (command === 'run') {
 		if (!values.base) {
 			throw new Error('--base is required');
 		}
-		const side = values.side ?? 'demo';
-		await runSide({
-			script,
-			baseUrl: values.base,
-			outDir: path.join(runDir, side),
-			side,
-			...common,
-		});
-		process.stdout.write(`${await buildReport({ runDir, overrides })}\n`);
-		return 0;
-	}
-	if (command === 'record' || command === 'compare') {
+		const side = sideOf(values.side);
+		// One clip goes in demo, the folder a report reads; --side is only what
+		// the script sees.
+		sides.push({ side: 'demo', baseUrl: values.base, seen: side });
+	} else {
 		const feature = script.kind === 'feature';
 		if (!values.after || (!feature && !values.before)) {
 			throw new Error(feature ? '--after is required' : '--before and --after are required');
 		}
-		const sides: [string, string][] = [];
 		if (feature) {
-			sides.push(['demo', values.after]);
-		} else {
-			sides.push(['before', values.before!]);
-			if (!values['no-noise-run']) {
-				sides.push(['before2', values.before!]);
-			}
-			sides.push(['after', values.after]);
-		}
-		for (const [side, baseUrl] of sides) {
-			process.stderr.write(`demo: recording ${side} from ${baseUrl}\n`);
 			// A feature's one clip is of the after app, so the script sees `after`.
-			await runSide({
-				script,
-				baseUrl,
-				outDir: path.join(runDir, side),
-				side: side === 'demo' ? 'after' : side,
-				...common,
-			});
+			sides.push({ side: 'demo', baseUrl: values.after, seen: 'after' });
+		} else if (values.before) {
+			sides.push({ side: 'before', baseUrl: values.before, seen: 'before' });
+			if (!values['no-noise-run']) {
+				sides.push({ side: 'before2', baseUrl: values.before, seen: 'before2' });
+			}
+			sides.push({ side: 'after', baseUrl: values.after, seen: 'after' });
 		}
-		process.stdout.write(`${await buildReport({ runDir, overrides })}\n`);
-		return 0;
 	}
-	process.stdout.write(`${USAGE}\n`);
-	return 1;
+	// A symlinked --out stays a symlink: the run goes where it points.
+	const out = path.resolve(values.out);
+	const runDir = existsSync(out) ? realpathSync(out) : out;
+	checkOut(runDir);
+	const overrides = readOverrides(values.stops, target);
+
+	// The run records beside the old one, which stays until this one is done.
+	const stage = `${runDir}.new`;
+	rmSync(stage, { recursive: true, force: true });
+	startRun(stage, target);
+	for (const { side, baseUrl, seen } of sides) {
+		process.stderr.write(`demo: recording ${side} from ${baseUrl}\n`);
+		await runSide({ script, baseUrl, outDir: path.join(stage, side), side: seen, ...common });
+	}
+	await buildReport({ runDir: stage, overrides });
+	const failures = failuresOf(stage);
+	const placed = settleRun(stage, runDir, failures.length > 0);
+	for (const failure of failures) {
+		process.stderr.write(`demo: ${failure}\n`);
+	}
+	if (failures.length > 0 && placed !== runDir) {
+		process.stderr.write(`demo: the last good run stays in ${runDir}; this run is in ${placed}\n`);
+	}
+	process.stdout.write(`${path.join(placed, 'report', 'index.html')}\n`);
+	return failures.length > 0 ? 1 : 0;
 }
 
 if (import.meta.main) {

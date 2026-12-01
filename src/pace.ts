@@ -33,6 +33,11 @@ const SCALE: Record<PaceName, number> = { calm: 1.5, normal: 1, brisk: 0.6 };
 
 export function paceOf(name: PaceName = 'normal', override: Partial<Pace> = {}): Pace {
 	const scale = SCALE[name];
+	// A script runs with its types stripped, not checked: a misspelled name gets
+	// here, and would make every time NaN.
+	if (scale === undefined) {
+		throw new Error(`pace is calm, normal or brisk, not ${String(name)}`);
+	}
 	const scaled = Object.fromEntries(
 		Object.entries(NORMAL).map(([key, value]) =>
 			// A rate is the inverse of a time: a calmer pace moves fewer pixels a millisecond.

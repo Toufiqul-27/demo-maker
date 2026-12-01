@@ -70,6 +70,9 @@ export function trialMerge(cwd: string, mainRef: string, branchRef: string): Sid
 			encoding: 'utf8',
 		}
 	);
+	if (result.error) {
+		throw new Error(`git merge-tree failed: ${result.error.message}`);
+	}
 	const [tree, ...rest] = result.stdout.trim().split('\n');
 	if (result.status === 1) {
 		throw new MergeConflictError(rest.filter(Boolean));
@@ -77,6 +80,10 @@ export function trialMerge(cwd: string, mainRef: string, branchRef: string): Sid
 	if (result.status !== 0) {
 		throw new Error(`git merge-tree failed: ${result.stderr.trim()}`);
 	}
+	// The current time would give a new sha at each call for the same two
+	// commits. The later parent date is the same each time, and is plausible.
+	const dates = git(cwd, ['show', '-s', '--no-show-signature', '--format=%ct', main, branch]);
+	const date = `@${Math.max(...dates.split('\n').map(Number))} +0000`;
 	const after = git(
 		cwd,
 		[
@@ -90,7 +97,7 @@ export function trialMerge(cwd: string, mainRef: string, branchRef: string): Sid
 			'-m',
 			`Trial merge of ${branchRef} onto ${mainRef} for a demo`,
 		],
-		TRIAL_IDENTITY
+		{ ...TRIAL_IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }
 	);
 	return { before: main, after, tree, main, branch, trial: true };
 }
