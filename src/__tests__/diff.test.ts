@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import fc from 'fast-check';
 import { describe, expect, it } from 'vite-plus/test';
 
 import { diffStills, diffText } from '../diff.ts';
@@ -126,5 +127,83 @@ describe('diffText', () => {
 		const diff = diffText(lines.join('\n'), after.join('\n'));
 		expect(performance.now() - began).toBeLessThan(2000);
 		expect(diff).toMatchObject({ added: 2, removed: 2 });
+	});
+});
+
+describe('diffText, for any two texts', () => {
+	// Few distinct lines, so that the texts share lines and the diff has work to do.
+	const text = fc
+		.array(fc.constantFrom('a', 'b', 'c', 'd', ''), { maxLength: 40 })
+		.map(lines => lines.join('\n'));
+	const everything = 1_000_000;
+	const side = (diff: ReturnType<typeof diffText>, drop: '+' | '-') =>
+		diff.lines
+			.filter(line => line !== null && line.kind !== drop)
+			.map(line => line?.text)
+			.join('\n');
+
+	it('rebuilds each side from the shown lines', () => {
+		fc.assert(
+			fc.property(text, text, (before, after) => {
+				const diff = diffText(before, after, everything);
+				if (before === after) {
+					expect(diff).toEqual({ added: 0, removed: 0, noise: 0, lines: [] });
+					return;
+				}
+				expect(diff.lines).not.toContain(null);
+				expect(side(diff, '+')).toBe(before);
+				expect(side(diff, '-')).toBe(after);
+				expect(diff.added - diff.removed).toBe(
+					after.split('\n').length - before.split('\n').length
+				);
+			})
+		);
+	});
+
+	it('counts no noise when the second before run is the same, and only noise when it is the after', () => {
+		fc.assert(
+			fc.property(text, text, (before, after) => {
+				const plain = diffText(before, after);
+				expect(diffText(before, after, 1, before)).toEqual(plain);
+				expect(diffText(before, after, 1, after)).toMatchObject({
+					added: 0,
+					removed: 0,
+					noise: plain.added + plain.removed,
+				});
+			})
+		);
+	});
+});
+
+describe('diffStills, for any two images', () => {
+	const pair = fc
+		.record({ width: fc.integer({ min: 1, max: 6 }), height: fc.integer({ min: 1, max: 6 }) })
+		.chain(({ width, height }) => {
+			const rgba = fc
+				.uint8Array({ minLength: width * height * 4, maxLength: width * height * 4 })
+				.map((data): Rgba => ({ width, height, data }));
+			return fc.tuple(rgba, rgba);
+		});
+
+	it('counts the same change both ways, and none against itself', () => {
+		fc.assert(
+			fc.property(pair, ([a, b]) => {
+				const changed = diffStills(a, b).changed;
+				expect(changed).toBe(diffStills(b, a).changed);
+				expect(changed).toBeGreaterThanOrEqual(0);
+				expect(changed).toBeLessThanOrEqual(a.width * a.height);
+				expect(diffStills(a, a).changed).toBe(0);
+			})
+		);
+	});
+
+	it('counts no change that the second before run also shows', () => {
+		fc.assert(
+			fc.property(pair, ([a, b]) => {
+				const diff = diffStills(a, b, b);
+				expect(diff.changed).toBe(0);
+				expect(diff.noise).toBe(diffStills(a, b).changed);
+			})
+		);
 	});
 });
