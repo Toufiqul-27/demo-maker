@@ -1,0 +1,103 @@
+// Installs the package as npm users get it, records a clip of a small page with
+// the `demo-maker` command, and plays the share page to the end in Chromium.
+// The tests run the source; this runs the tarball. `--keep` keeps the folder.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const root = path.join(import.meta.dirname, '..');
+const keep = process.argv.includes('--keep');
+const say = text => process.stdout.write(`smoke: ${text}\n`);
+const run = (command, args, cwd) => execFileSync(command, args, { cwd, stdio: 'inherit' });
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Smoke</title></head>
+<body style="font: 16px system-ui; padding: 24px"><h1>Smoke</h1>
+<button onclick="document.getElementById('out').textContent = 'Saved'">Save</button>
+<p id="out"></p></body></html>`;
+
+const SCRIPT = `import type { DemoScript } from '@slickrock/demo-maker/script';
+
+export default {
+	title: 'Smoke',
+	kind: 'feature',
+	async run(demo) {
+		await demo.goto('/');
+		await demo.stop('start', { caption: 'The page' });
+		await demo.click(demo.page.getByRole('button', { name: 'Save' }), { caption: 'Save it' });
+		await demo.stop('saved', { caption: 'Saved', highlight: demo.page.getByText('Saved') });
+	},
+} satisfies DemoScript;
+`;
+
+// Runs in the consumer folder, so that it imports the playwright the package installed.
+const PLAY = `import { chromium } from 'playwright';
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', error => errors.push(error.message));
+await page.goto(new URL(process.argv[2], 'file://').href);
+await page.locator('.play').click();
+await page.waitForFunction(
+	() => document.querySelector('.play')?.getAttribute('aria-label') === 'Replay',
+	null,
+	{ timeout: 60_000 }
+);
+await browser.close();
+if (errors.length > 0) {
+	console.error(errors.join('\\n'));
+	process.exit(1);
+}
+`;
+
+const dir = mkdtempSync(path.join(tmpdir(), 'demo-maker-smoke-'));
+const server = createServer((_, response) => response.end(PAGE));
+try {
+	run('pnpm', ['build'], root);
+	run('pnpm', ['pack', '--pack-destination', dir], root);
+	const tarball = readdirSync(dir).find(name => name.endsWith('.tgz'));
+	if (!tarball) {
+		throw new Error(`pnpm pack wrote no tarball to ${dir}`);
+	}
+
+	// The playwright of the repository, so that the Chromium it installed fits.
+	const playwright = JSON.parse(
+		readFileSync(path.join(root, 'node_modules/playwright/package.json'), 'utf8')
+	).version;
+	const consumer = path.join(dir, 'consumer');
+	mkdirSync(consumer);
+	writeFileSync(
+		path.join(consumer, 'package.json'),
+		JSON.stringify({
+			name: 'smoke',
+			private: true,
+			type: 'module',
+			dependencies: { '@slickrock/demo-maker': `file:../${tarball}`, playwright },
+		})
+	);
+	writeFileSync(path.join(consumer, 'demo.ts'), SCRIPT);
+	writeFileSync(path.join(consumer, 'play.mjs'), PLAY);
+	run('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], consumer);
+
+	await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+	const address = server.address();
+	const port = typeof address === 'object' && address ? address.port : 0;
+	run(
+		path.join(consumer, 'node_modules/.bin/demo-maker'),
+		['record', 'demo.ts', '--after', `http://127.0.0.1:${port}`, '--out', 'run'],
+		consumer
+	);
+
+	const share = path.join(consumer, 'run/report/share/index.html');
+	run('node', ['play.mjs', share], consumer);
+	say('the share page played to the end with no errors');
+} finally {
+	server.close();
+	if (keep) {
+		say(`kept ${dir}`);
+	} else {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
