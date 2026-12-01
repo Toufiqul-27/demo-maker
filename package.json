@@ -29,7 +29,7 @@
 		"LICENSE"
 	],
 	"bin": {
-		"demo-maker": "./dist/cli.js"
+		"demo-maker": "dist/cli.js"
 	},
 	"exports": {
 		"./script": {
