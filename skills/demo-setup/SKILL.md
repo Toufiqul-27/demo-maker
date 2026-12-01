@@ -126,8 +126,8 @@ await buildReport({
 `index.html` of every demo. Scripts and clips are large and change often, so
 do not commit them.
 
-- `runDir(home, branch, runKey(main, after))` is the folder of a run. A new
-  commit on either side makes a new run; the old ones stay.
+- `runDir(home, branch, runKey(sides.main, sides.branch))` is the folder of a
+  run. A new commit on either side makes a new run; the old ones stay.
 - `recordRun` adds the run to the branch's `meta.json`; `writeIndex` rebuilds
   the index; `writeStatus` marks a run stale when main or the branch moved.
 - `markMerged` records the real merge. A run whose `tree` equals the merge
