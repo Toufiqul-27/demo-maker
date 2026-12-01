@@ -116,7 +116,8 @@ jobs:
           path: package
 
       - name: Publish
-        run: npm publish package/*.tgz --access public --provenance
+        # ./ makes it a file: npm reads package/x.tgz as a GitHub repository.
+        run: npm publish ./package/*.tgz --access public --provenance
 
   release:
     name: Make the GitHub release
