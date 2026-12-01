@@ -88,6 +88,8 @@
 		"test:run": "vp test run",
 		"skills:check": "intent validate skills",
 		"pack:check": "pnpm build && publint --strict && attw --pack . --profile esm-only",
+		"smoke": "node scripts/smoke.mjs",
+		"deps:newest": "node scripts/newest.mjs",
 		"check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm skills:check && pnpm test:run && pnpm pack:check"
 	},
 	"dependencies": {
