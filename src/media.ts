@@ -18,6 +18,7 @@ export function run(command: string, args: string[], input?: Uint8Array): Promis
 		const err: Buffer[] = [];
 		child.stdout.on('data', chunk => out.push(chunk));
 		child.stderr.on('data', chunk => err.push(chunk));
+		// After a spawn error, 'close' comes too: the first reason settles the promise.
 		child.on('error', error =>
 			reject(
 				'code' in error && error.code === 'ENOENT'
@@ -27,12 +28,14 @@ export function run(command: string, args: string[], input?: Uint8Array): Promis
 					: error
 			)
 		);
-		child.on('close', code => {
-			if (code === null || code === 0) {
-				// null: the spawn failed, and 'error' has the cause.
-				if (code === 0) {
-					resolve(Buffer.concat(out));
-				}
+		child.on('close', (code, signal) => {
+			if (code === 0) {
+				resolve(Buffer.concat(out));
+				return;
+			}
+			if (signal) {
+				// Such as the OOM killer during a long encode: no exit code, no 'error'.
+				reject(new Error(`${command} was stopped by ${signal}`));
 				return;
 			}
 			const text = Buffer.concat(err).toString().trim().slice(-2000);

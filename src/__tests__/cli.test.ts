@@ -1,9 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
-import { main, readOverrides } from '../cli.ts';
+import { checkOut, main, readOverrides } from '../cli.ts';
 import { startServer, type TestServer } from './fixtures/server.ts';
 import { tempDirs } from './tempDir.ts';
 
@@ -161,7 +168,7 @@ describe('demo CLI, with an earlier run', () => {
 		mkdirSync(path.join(dir, 'demo'));
 		writeFileSync(path.join(dir, 'demo', 'keep.ts'), 'keep');
 		await expect(main(['run', script, '--base', server.url, '--out', dir])).rejects.toThrow(
-			'holds files that are not a demo run'
+			'which a run does not make'
 		);
 		expect(readFileSync(path.join(dir, 'demo', 'keep.ts'), 'utf8')).toBe('keep');
 	});
@@ -185,6 +192,69 @@ describe('demo CLI, with an earlier run', () => {
 		expect(existsSync(`${out}.failed/report/index.html`)).toBe(true);
 		expect(existsSync(`${out}.new`)).toBe(false);
 	}, 120_000);
+
+	it('replaces a failed run with the next one, and drops the old failure after a good run', async () => {
+		const { dir, script, out } = await withRun();
+		const bad = path.join(dir, 'bad2.ts');
+		writeFileSync(
+			bad,
+			`export default { title: 'Bad', viewport: { width: 640, height: 400 }, async run(demo) { await demo.goto('/'); await demo.page.locator('#nothing-here').click({ timeout: 300 }); } };\n`
+		);
+		await stderrOf(() => main(['run', bad, '--base', server.url, '--out', out]));
+		expect(existsSync(`${out}.failed`)).toBe(true);
+		await expect(main(['run', script, '--base', server.url, '--out', out])).resolves.toBe(0);
+		expect(existsSync(`${out}.failed`)).toBe(false);
+		// A run that failed is no good run to keep: the next failure replaces it.
+		await stderrOf(() => main(['run', bad, '--base', server.url, '--out', `${out}-2`]));
+		const { text } = await stderrOf(() =>
+			main(['run', bad, '--base', server.url, '--out', `${out}-2`])
+		);
+		expect(text).not.toContain('the last good run stays');
+		expect(existsSync(`${out}-2.failed`)).toBe(false);
+	}, 180_000);
+
+	it('refuses a run folder that also holds the script, as an older version allowed', async () => {
+		const { dir, out } = await withRun();
+		writeFileSync(path.join(out, 'demo.ts'), GOOD);
+		await expect(
+			main(['run', path.join(out, 'demo.ts'), '--base', server.url, '--out', out])
+		).rejects.toThrow('holds demo.ts, which a run does not make');
+		expect(existsSync(path.join(out, 'demo.ts'))).toBe(true);
+		// A hidden file such as .DS_Store does not count.
+		const plain = path.join(dir, 'plain');
+		mkdirSync(plain);
+		writeFileSync(path.join(plain, '.DS_Store'), '');
+		expect(() => checkOut(plain)).not.toThrow();
+		expect(() => checkOut(process.cwd())).toThrow("holds this shell's folder");
+	}, 60_000);
+
+	it('records run --side before as one clip that the script sees as before', async () => {
+		const dir = tempDir('demo-cli-');
+		const script = path.join(dir, 'side.ts');
+		writeFileSync(
+			script,
+			`export default { title: 'Side', viewport: { width: 640, height: 400 }, async run(demo) { await demo.goto('/'); await demo.stop(demo.side); } };\n`
+		);
+		const out = path.join(dir, 'run');
+		await expect(
+			main(['run', script, '--base', server.url, '--out', out, '--side', 'before'])
+		).resolves.toBe(0);
+		const timeline = JSON.parse(readFileSync(path.join(out, 'demo', 'timeline.json'), 'utf8')) as {
+			events: { type: string; name?: string }[];
+		};
+		expect(timeline.events.find(event => event.type === 'stop')?.name).toBe('before');
+	}, 60_000);
+
+	it('keeps a symlinked --out a symlink, and records where it points', async () => {
+		const { dir, script } = await withRun();
+		const real = path.join(dir, 'real');
+		const link = path.join(dir, 'link');
+		symlinkSync(real, link);
+		mkdirSync(real);
+		await expect(main(['run', script, '--base', server.url, '--out', link])).resolves.toBe(0);
+		expect(lstatSync(link).isSymbolicLink()).toBe(true);
+		expect(existsSync(path.join(real, 'report', 'index.html'))).toBe(true);
+	}, 60_000);
 
 	it('says when a report folder is missing', async () => {
 		await expect(main(['report', path.join(tempDir('demo-cli-'), 'nothing')])).rejects.toThrow(

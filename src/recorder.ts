@@ -607,6 +607,8 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			await page.screencast.stop().catch(() => {});
 			await Promise.all(writes);
 			if (writeError) {
+				// Mostly a full disk: the frames written so far would only fill it more.
+				rmSync(framesDir, { recursive: true, force: true });
 				throw writeError;
 			}
 		} finally {

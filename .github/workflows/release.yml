@@ -80,7 +80,8 @@ jobs:
       - name: Build, and check what npm gets
         run: pnpm pack:check
       - name: Pack
-        run: npm pack --pack-destination package
+        # npm pack does not make the folder it packs to.
+        run: mkdir -p package && npm pack --pack-destination package
 
       - name: Keep the tarball for the publish job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

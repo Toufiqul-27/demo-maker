@@ -97,4 +97,8 @@ describe('run', () => {
 			'demo-maker-no-such-tool is not on the PATH: install ffmpeg'
 		);
 	});
+
+	it('fails when a signal stops the tool, as the OOM killer does', async () => {
+		await expect(run('sh', ['-c', 'kill -9 $$'])).rejects.toThrow('sh was stopped by SIGKILL');
+	});
 });

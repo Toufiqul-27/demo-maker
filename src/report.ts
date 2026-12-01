@@ -85,7 +85,8 @@ const applyOverrides = (timeline: Timeline, overrides: StopOverrides): Timeline 
 	...timeline,
 	events: timeline.events.map(event => {
 		const override = event.type === 'stop' ? overrides[event.name] : undefined;
-		if (event.type !== 'stop' || !override) {
+		// A hand-edited stops.json can hold anything; only an object changes a stop.
+		if (event.type !== 'stop' || typeof override !== 'object' || override === null) {
 			return event;
 		}
 		const picked = Object.fromEntries(

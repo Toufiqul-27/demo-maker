@@ -128,20 +128,24 @@ describe('stops.json', () => {
 			async run(demo) {
 				await demo.goto('/');
 				await demo.stop('start');
+				await demo.stop('second', { caption: 'Kept' });
 			},
 		};
 		await runSide({ script, baseUrl: after.url, outDir: path.join(runDir, 'demo'), side: 'after' });
 		const overrides = {
 			start: { caption: 'New caption', name: '../../escaped', still: '../../x.webp' },
+			// A hand edit that is no object changes nothing, and breaks nothing.
+			second: 5,
 		} as Parameters<typeof buildReport>[0]['overrides'];
 		await buildReport({ runDir, overrides });
 		const data = dataOf(readFileSync(path.join(runDir, 'report', 'index.html'), 'utf8'));
-		const stop = data.sides[0].timeline.events.find(event => event.type === 'stop');
-		expect(stop).toMatchObject({
+		const stops = data.sides[0].timeline.events.filter(event => event.type === 'stop');
+		expect(stops[0]).toMatchObject({
 			name: 'start',
 			caption: 'New caption',
 			still: 'stops/start.webp',
 		});
+		expect(stops[1]).toMatchObject({ name: 'second', caption: 'Kept' });
 	}, 60_000);
 });
 

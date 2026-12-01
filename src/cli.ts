@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
+	realpathSync,
 	readFileSync,
 	renameSync,
 	rmSync,
@@ -87,7 +88,9 @@ export function scriptOf(runDir: string): string | undefined {
 
 const COMMANDS = new Set(['run', 'record', 'compare', 'report']);
 
-/** A side is a folder of the run; `report` is the report's own folder. */
+/** What a run folder holds. A run replaces the folder, so it may hold nothing else. */
+const RUN_ENTRIES = new Set([...SIDES, 'source.json']);
+
 const SIDE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 /** The `--codec` value, checked. */
@@ -98,26 +101,34 @@ export function codecOf(value: string | undefined): Codec {
 	return value ?? 'av1';
 }
 
-/** The `--side` value of `run`, checked: it becomes a folder that the run empties. */
+/** The `--side` value of `run`: the name the script sees as `demo.side`. */
 export function sideOf(value: string | undefined): string {
 	const side = value ?? 'demo';
-	if (!SIDE_NAME.test(side) || side === 'report') {
-		throw new Error(`--side is a name such as demo or after (a-z, 0-9 and -), not ${side}`);
+	if (!SIDE_NAME.test(side)) {
+		throw new Error(`--side is a name such as before or after (a-z, 0-9 and -), not ${side}`);
 	}
 	return side;
 }
 
 /**
  * Refuses an `--out` that holds something other than a run: the run replaces
- * the folder, and `--out .` in a project would take its files with it.
+ * the folder, so `--out .` in a project, or a script kept in a run folder,
+ * would go with it. Hidden files such as `.DS_Store` do not count.
  */
 export function checkOut(runDir: string) {
-	if (!existsSync(runDir) || existsSync(path.join(runDir, 'source.json'))) {
+	const cwd = process.cwd();
+	if (cwd === runDir || cwd.startsWith(`${runDir}${path.sep}`)) {
+		throw new Error(`--out ${runDir} holds this shell's folder: run from outside it`);
+	}
+	if (!existsSync(runDir)) {
 		return;
 	}
-	if (readdirSync(runDir).length > 0) {
+	const other = readdirSync(runDir).filter(
+		entry => !entry.startsWith('.') && !RUN_ENTRIES.has(entry)
+	);
+	if (other.length > 0) {
 		throw new Error(
-			`--out ${runDir} holds files that are not a demo run: pick an empty folder, or the folder of an earlier run`
+			`--out ${runDir} holds ${other.join(', ')}, which a run does not make: pick an empty folder, or the folder of an earlier run`
 		);
 	}
 }
@@ -125,13 +136,17 @@ export function checkOut(runDir: string) {
 /** Each failure of the run's sides, in full: the call log names the locator. */
 function failuresOf(runDir: string): string[] {
 	const failures: string[] = [];
+	if (!existsSync(runDir)) {
+		return failures;
+	}
 	for (const side of readdirSync(runDir)) {
 		const file = path.join(runDir, side, 'timeline.json');
 		if (!existsSync(file)) {
 			continue;
 		}
 		const timeline = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
-		for (const event of timeline.events) {
+		// A side cut off mid-write has no events: nothing to report from it.
+		for (const event of timeline.events ?? []) {
 			if (event.type === 'fail') {
 				const detail = event.detail ? `\n${event.detail}` : '';
 				failures.push(
@@ -148,8 +163,13 @@ function failuresOf(runDir: string): string[] {
  * it goes to `<out>.failed`, and the last good report stays.
  */
 function settleRun(stage: string, runDir: string, failed: boolean): string {
-	const hadRun = existsSync(path.join(runDir, 'source.json'));
-	const target = failed && hadRun ? `${runDir}.failed` : runDir;
+	const hadGoodRun =
+		existsSync(path.join(runDir, 'source.json')) && failuresOf(runDir).length === 0;
+	const target = failed && hadGoodRun ? `${runDir}.failed` : runDir;
+	if (target === runDir) {
+		// An older failed run is no longer news once <out> holds a newer run.
+		rmSync(`${runDir}.failed`, { recursive: true, force: true });
+	}
 	const old = `${target}.old`;
 	rmSync(old, { recursive: true, force: true });
 	if (existsSync(target)) {
@@ -219,7 +239,9 @@ export async function main(argv: string[]) {
 			throw new Error('--base is required');
 		}
 		const side = sideOf(values.side);
-		sides.push({ side, baseUrl: values.base, seen: side });
+		// One clip goes in demo, the folder a report reads; --side is only what
+		// the script sees.
+		sides.push({ side: 'demo', baseUrl: values.base, seen: side });
 	} else {
 		const feature = script.kind === 'feature';
 		if (!values.after || (!feature && !values.before)) {
@@ -236,7 +258,9 @@ export async function main(argv: string[]) {
 			sides.push({ side: 'after', baseUrl: values.after, seen: 'after' });
 		}
 	}
-	const runDir = path.resolve(values.out);
+	// A symlinked --out stays a symlink: the run goes where it points.
+	const out = path.resolve(values.out);
+	const runDir = existsSync(out) ? realpathSync(out) : out;
 	checkOut(runDir);
 	const overrides = readOverrides(values.stops, target);
 

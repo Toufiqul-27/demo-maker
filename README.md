@@ -95,7 +95,7 @@ npx demo-maker report runs/two
 `record` follows the script's kind: one clip from `--after` for a feature, or
 `before`, `before2` (the noise run; `--no-noise-run` skips it) and `after` for
 a change. `compare` is another name for it. `run` records one clip of any
-script, as the side `--side` names (default `demo`). Each writes
+script; `--side` sets what the script sees as `demo.side` (default `demo`). Each writes
 `<out>/report/index.html`. Open it from disk.
 
 | Option                    | What it does                                         |
