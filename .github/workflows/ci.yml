@@ -71,16 +71,22 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The clips are AV1 (libsvtav1) and the stills are WebP (libwebp).
+      # The clips are AV1 (libsvtav1) and the stills are WebP (libwebp). The
+      # man-db index update after an apt install takes minutes on a runner, and
+      # no step reads a man page.
       - name: Install ffmpeg
         run: |
+          echo 'man-db man-db/auto-update boolean false' | sudo debconf-set-selections
+          sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ffmpeg
           ffmpeg -hide_banner -encoders | grep -q libsvtav1
           ffmpeg -hide_banner -encoders | grep -q ' libwebp '
 
+      # The runner image has Google Chrome, and so the libraries that Chromium
+      # needs: `--with-deps` would spend minutes in apt for nothing.
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
 
       - run: pnpm test:run
 

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { MergeConflictError, revParse, treeOf, trialMerge } from '../git.ts';
 import { tempDirs } from './tempDir.ts';
@@ -71,6 +71,30 @@ describe('trialMerge', () => {
 
 		git('merge', '-q', '--no-edit', 'feature');
 		expect(treeOf(dir, 'HEAD')).toBe(sides.tree);
+	});
+
+	it('makes the trial merge with no git identity, and does not sign it', () => {
+		const { dir, git, commit } = repo();
+		git('switch', '-q', '-c', 'feature');
+		commit('b.txt', 'feature\n', 'feature');
+		git('switch', '-q', 'main');
+		commit('c.txt', 'main\n', 'main moved');
+		// As on a CI runner: no user.name or user.email, and git must not guess
+		// one. A signing key would ask for a passphrase or fail.
+		vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+		vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+		vi.stubEnv('GIT_CONFIG_COUNT', '3');
+		vi.stubEnv('GIT_CONFIG_KEY_0', 'user.useConfigOnly');
+		vi.stubEnv('GIT_CONFIG_VALUE_0', 'true');
+		vi.stubEnv('GIT_CONFIG_KEY_1', 'commit.gpgSign');
+		vi.stubEnv('GIT_CONFIG_VALUE_1', 'true');
+		vi.stubEnv('GIT_CONFIG_KEY_2', 'gpg.program');
+		vi.stubEnv('GIT_CONFIG_VALUE_2', 'false');
+		for (const name of ['NAME', 'EMAIL']) {
+			vi.stubEnv(`GIT_AUTHOR_${name}`, undefined);
+			vi.stubEnv(`GIT_COMMITTER_${name}`, undefined);
+		}
+		expect(trialMerge(dir, 'main', 'feature').trial).toBe(true);
 	});
 
 	it('stops on a conflict and names the paths', () => {
