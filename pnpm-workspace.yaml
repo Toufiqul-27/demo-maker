@@ -10,4 +10,4 @@ trustPolicy: no-downgrade
 # (oxc-project/tsrs#945). Name the exact version: the next one Vite+ bundles
 # is checked again.
 trustPolicyExclude:
-  - tsrs@7.1.0-beta.tsrs2
+  - tsrs@7.1.0-beta.tsrs4
