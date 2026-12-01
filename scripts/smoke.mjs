@@ -1,7 +1,7 @@
 // Installs the package as npm users get it, records a clip of a small page with
 // the `demo-maker` command, and plays the share page to the end in Chromium.
 // The tests run the source; this runs the tarball. `--keep` keeps the folder.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,16 @@ const root = path.join(import.meta.dirname, '..');
 const keep = process.argv.includes('--keep');
 const say = text => process.stdout.write(`smoke: ${text}\n`);
 const run = (command, args, cwd) => execFileSync(command, args, { cwd, stdio: 'inherit' });
+// The page server runs in this process: a synchronous child would block it,
+// and the page would never load.
+const runAsync = (command, args, cwd) =>
+	new Promise((resolve, reject) => {
+		spawn(command, args, { cwd, stdio: 'inherit' })
+			.on('error', reject)
+			.on('exit', code =>
+				code === 0 ? resolve(undefined) : reject(new Error(`${command} exited with ${code}`))
+			);
+	});
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Smoke</title></head>
 <body style="font: 16px system-ui; padding: 24px"><h1>Smoke</h1>
@@ -84,11 +94,35 @@ try {
 	await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(undefined)));
 	const address = server.address();
 	const port = typeof address === 'object' && address ? address.port : 0;
-	run(
+	await runAsync(
 		path.join(consumer, 'node_modules/.bin/demo-maker'),
 		['record', 'demo.ts', '--after', `http://127.0.0.1:${port}`, '--out', 'run'],
 		consumer
 	);
+
+	// A failed side still writes a report that plays: check the run itself.
+	const side = readdirSync(path.join(consumer, 'run')).find(name => {
+		try {
+			readFileSync(path.join(consumer, 'run', name, 'timeline.json'));
+			return true;
+		} catch {
+			return false;
+		}
+	});
+	if (!side) {
+		throw new Error('the run wrote no timeline.json');
+	}
+	const timeline = JSON.parse(
+		readFileSync(path.join(consumer, 'run', side, 'timeline.json'), 'utf8')
+	);
+	const failed = timeline.events.find(event => event.type === 'fail');
+	if (failed) {
+		throw new Error(`the run failed: ${failed.message}`);
+	}
+	const stops = timeline.events.filter(event => event.type === 'stop').map(event => event.name);
+	if (stops.join(',') !== 'start,saved') {
+		throw new Error(`the run recorded the stops [${stops.join(', ')}], not [start, saved]`);
+	}
 
 	const share = path.join(consumer, 'run/report/share/index.html');
 	run('node', ['play.mjs', share], consumer);
