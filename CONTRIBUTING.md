@@ -32,21 +32,25 @@ only: a project's own commands, data and traps belong in that project's skill
 
 ## Releasing
 
-A GitHub release publishes to npm through `.github/workflows/release.yml`,
-with npm trusted publishing (no token) and provenance.
+A GitHub release stages the version on npm through
+`.github/workflows/release.yml`, with npm trusted publishing (no token) and
+provenance. A staged version is not public until a maintainer approves it with
+2FA.
 
 1. Set `version` in `package.json`, and merge that to `main`.
 2. Create a GitHub release on `main` with the tag `v<version>`, for example
    `v0.2.0`. The workflow fails when the tag and the version differ.
-3. Approve the run in the `npm` environment if the environment asks for it.
+3. Approve the staged version: on npmjs.com, or with
+   `npm stage list @slickrock/demo-maker` and `npm stage approve <stage id>`.
+   `npm stage download <stage id>` gets the tarball to check first.
 
 ### One-time setup
 
-- On npmjs.com, in the settings of `@slickrock/demo-maker`, add a trusted
-  publisher: GitHub Actions, repository `nascosto/demo-maker`, workflow
-  `release.yml`, environment `npm`. If npm does not let you add one before the
-  package exists, publish the first version by hand (`pnpm build`, then
-  `npm publish --access public`), add the trusted publisher, and then turn on
-  "Require two-factor authentication and disallow tokens".
-- In the GitHub repository settings, create the environment `npm`. Limit its
-  deployment to tags that match `v*`, and add yourself as a required reviewer.
+- On npmjs.com, in the settings of `@slickrock/demo-maker`, the trusted
+  publisher is GitHub Actions, repository `nascosto/demo-maker`, workflow
+  `release.yml`, environment `npm`, with only "stage publish" allowed. npm adds
+  a trusted publisher only to a package that exists, so 0.1.0 was published by
+  hand.
+- Publishing access: "Require two-factor authentication and disallow tokens".
+- In the GitHub repository settings, the environment `npm` accepts only tags
+  that match `v*`.

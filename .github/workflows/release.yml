@@ -1,8 +1,9 @@
 name: Release
 
-# Publishing a GitHub release named v<version> publishes that version to npm.
-# npm trusts this workflow by its file name and environment, with no token:
-# see "Releasing" in CONTRIBUTING.md.
+# Publishing a GitHub release named v<version> stages that version on npm. It
+# goes public only when a maintainer approves the staged version with 2FA, so
+# this workflow alone cannot publish. npm trusts it by its file name and
+# environment, with no token: see "Releasing" in CONTRIBUTING.md.
 on:
   release:
     types: [published]
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish to npm
+    name: Stage on npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -57,5 +58,5 @@ jobs:
       - name: Build, and check what npm gets
         run: pnpm pack:check
 
-      - name: Publish
-        run: npm publish --access public --provenance
+      - name: Stage for a maintainer to approve
+        run: npm stage publish --access public --provenance
