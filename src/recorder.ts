@@ -59,6 +59,9 @@ export const readMs = (text: string) => Math.min(3500, Math.max(1200, 400 + text
 /** More boxes than this is a locator that matched a whole list by mistake. */
 const MAX_HIGHLIGHTS = 12;
 
+/** How many times the cursor follows a target that moves before the action fails. */
+const MAX_AIMS = 5;
+
 /** A stop name becomes a file name. */
 const STOP_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -357,6 +360,34 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 				: { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		};
 
+		/**
+		 * Moves the cursor onto the target and returns where it stands. A page
+		 * that still loads can move the target while the cursor travels: a press
+		 * at the first point then lands on whatever took its place. So it
+		 * measures again after the move, and follows the target until it stays.
+		 */
+		const aim = async (
+			target: Locator,
+			first: Point,
+			trial: boolean,
+			pace: Pace,
+			position?: { x: number; y: number }
+		): Promise<Point> => {
+			let point = first;
+			for (let tries = 0; ; tries++) {
+				await moveTo(point, pace);
+				await sleep(pace.dwell);
+				const now = await pointOf(target, trial, position);
+				if (Math.hypot(now.x - point.x, now.y - point.y) < 1) {
+					return point;
+				}
+				if (tries === MAX_AIMS) {
+					throw new Error(`${target} kept moving: the cursor followed it ${MAX_AIMS} times`);
+				}
+				point = now;
+			}
+		};
+
 		const press = async (point: Point, button: 'down' | 'up') => {
 			if (button === 'down') {
 				await page.mouse.down();
@@ -451,10 +482,9 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			async click(target, options) {
 				await begin();
 				const pace = paceFor(options);
-				const point = await pointOf(target, true);
+				const first = await pointOf(target, true);
 				const said = await say(options, target);
-				await moveTo(point, pace);
-				await sleep(pace.dwell);
+				const point = await aim(target, first, true, pace);
 				await press(point, 'down');
 				await press(point, 'up');
 				said();
@@ -463,9 +493,9 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			async hover(target, options) {
 				await begin();
 				const pace = paceFor(options);
-				const point = await pointOf(target, false);
+				const first = await pointOf(target, false);
 				const said = await say(options, target);
-				await moveTo(point, pace);
+				await aim(target, first, false, pace);
 				said();
 				await settle(pace);
 			},
@@ -507,11 +537,11 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			async drag(source, target, options?: DragOptions) {
 				await begin();
 				const pace = paceFor(options);
-				const from = await pointOf(source, false, options?.sourcePosition);
+				const first = await pointOf(source, false, options?.sourcePosition);
 				const said = await say(options, source);
-				await moveTo(from, pace);
-				await sleep(pace.dwell);
+				const from = await aim(source, first, false, pace, options?.sourcePosition);
 				await press(from, 'down');
+				// Not aimed: a sortable list moves its items under a drag on purpose.
 				const to = await pointOf(target, false);
 				// Many drag libraries start a drag only after some movement: 15 px passes their thresholds.
 				await moveTo(
