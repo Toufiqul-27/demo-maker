@@ -162,6 +162,8 @@ interface Lane {
 	target: number;
 	arrived: boolean;
 	skippedTimer?: number;
+	/** When this lane began to wait for the other, for the live region. */
+	waitingSince?: number;
 }
 
 const order: string[] = [];
@@ -182,7 +184,14 @@ const lanes: Lane[] = data.sides.map(side => {
 	);
 	const other = data.sides.find(candidate => candidate !== side);
 	const events = side.timeline.events;
-	const video = h('video', { muted: '', playsinline: '', preload: 'auto', src: side.video });
+	const video = h('video', {
+		muted: '',
+		playsinline: '',
+		preload: 'auto',
+		src: side.video,
+		'aria-label': data.compare ? `${sideLabel(side.name)} clip` : 'Clip',
+		'aria-describedby': 'transcript-title',
+	});
 	video.muted = true;
 	const lane: Lane = {
 		side,
@@ -219,6 +228,17 @@ const lanes: Lane[] = data.sides.map(side => {
 	return lane;
 });
 
+function timeOf(lane: Lane, at: number): number {
+	// A lane without this stop stays at its last stop before it.
+	for (let i = at; i >= 0; i--) {
+		const stop = lane.stops.get(order[i]);
+		if (stop) {
+			return stop.t;
+		}
+	}
+	return 0;
+}
+
 // ---------------------------------------------------------------- layout
 
 const app = document.getElementById('app')!;
@@ -236,23 +256,24 @@ const header = h(
 		h(
 			'ul',
 			{ class: 'verdict', 'aria-label': 'Verdict' },
-			chip('unchanged', `${verdict.unchanged} unchanged`),
-			chip('explained', `${verdict.explained} explained`),
-			chip('unexplained', `${verdict.unexplained} no reason`),
-			verdict.added > 0 && chip('new', `${verdict.added} new`),
-			verdict.removed > 0 && chip('removed', `${verdict.removed} removed`),
-			verdict.unreached > 0 && chip('unreached', `${verdict.unreached} not reached`)
+			chip('unchanged', verdict.unchanged, 'unchanged'),
+			chip('explained', verdict.explained, 'explained'),
+			chip('unexplained', verdict.unexplained, 'no reason'),
+			verdict.added > 0 && chip('new', verdict.added, 'new'),
+			verdict.removed > 0 && chip('removed', verdict.removed, 'removed'),
+			verdict.unreached > 0 && chip('unreached', verdict.unreached, 'not reached')
 		)
 );
 
-function chip(kind: string, text: string) {
-	const item = h('li', { class: `chip ${kind}` });
-	const link = h('a', {
-		href: `#stop-${data.rows.find(row => row.status === kind)?.name ?? ''}`,
-		text,
-	});
-	item.append(link);
-	return item;
+/** A count links to its first stop; a zero count has no stop to link to. */
+function chip(kind: string, count: number, label: string) {
+	const text = `${count} ${label}`;
+	const first = data.rows.find(row => row.status === kind);
+	return h(
+		'li',
+		{ class: `chip ${kind}` },
+		count > 0 && first ? h('a', { href: `#stop-${first.name}`, text }) : h('span', { text })
+	);
 }
 
 function runLabel() {
@@ -324,12 +345,6 @@ for (const lane of lanes) {
 	);
 }
 
-const pausePrompt = h(
-	'p',
-	{ class: 'pause-prompt', hidden: '' },
-	h('span', { class: 'keys' }, 'Press ', h('kbd', { text: 'Space' }), ' to continue'),
-	h('span', { class: 'touch', text: 'Tap play to continue' })
-);
 const playButton = h('button', { type: 'button', class: 'play', 'aria-label': 'Play' });
 const prevButton = h('button', {
 	type: 'button',
@@ -365,18 +380,35 @@ fullButton.hidden = !document.fullscreenEnabled;
 // names no stop, because a stop name is internal: it numbers the steps.
 const playhead = h('span', { class: 'playhead', 'aria-hidden': 'true' });
 const stopList = h('ol', { class: 'timeline', 'aria-label': 'Steps' });
-const timelineBox = h('div', { class: 'timeline-box' }, stopList, playhead);
+// Each step keeps a width a finger can hit. With many steps the track is wider
+// than its box and scrolls there, never the page.
+const timelineTrack = h(
+	'div',
+	{
+		class: 'timeline-track',
+		style: `--steps: ${order.length}; --digits: ${String(order.length).length}`,
+	},
+	stopList,
+	playhead
+);
+const timelineBox = h('div', { class: 'timeline-box' }, timelineTrack);
 const stopButtons = order.map((name, index) => {
 	const row = data.rows[index];
-	const label = data.share ? String(index + 1) : name;
-	const tip = `${index + 1}. ${row.caption ?? name}`;
+	const step = index + 1;
+	const label = data.share ? String(step) : name;
+	const tip = row.caption
+		? `${step}. ${row.caption}`
+		: data.share
+			? `Step ${step}`
+			: `${step}. ${name}`;
 	const button = h(
 		'button',
 		{
 			type: 'button',
 			class: `segment ${row.status}`,
 			'data-tip': tip,
-			'aria-label': data.share ? (row.caption ?? `Step ${index + 1}`) : name,
+			// The name starts with the visible number, so speech input finds the button.
+			'aria-label': data.share ? tip : name,
 		},
 		h('span', { class: 'segment-label', text: label })
 	);
@@ -391,22 +423,133 @@ const transport = h(
 	playButton,
 	nextButton,
 	timelineBox,
-	pausePrompt,
 	speedSelect,
-	fullButton,
-	data.share ? null : h('label', { class: 'real-time', for: 'real-time' }, realInput, ' Real time')
+	fullButton
 );
 
-const rowsSection = h('section', { class: 'rows', 'aria-label': 'Stops in detail' });
-if (!data.share) {
-	for (const row of data.rows) {
-		rowsSection.append(rowView(row));
+// One tip for all steps, in the bar: a tip inside the timeline box would be
+// clipped by the box's scroll.
+const tip = h('div', { class: 'tip', 'aria-hidden': 'true', hidden: '' });
+transport.append(tip);
+function showTip(button: HTMLElement) {
+	tip.textContent = button.dataset.tip ?? '';
+	tip.hidden = false;
+	const bar = transport.getBoundingClientRect();
+	const box = button.getBoundingClientRect();
+	const center = box.left + box.width / 2 - bar.left;
+	const left = Math.max(0, Math.min(bar.width - tip.offsetWidth, center - tip.offsetWidth / 2));
+	tip.style.left = `${left}px`;
+	tip.style.bottom = `${bar.bottom - box.top + 6}px`;
+}
+const hideTip = () => {
+	tip.hidden = true;
+};
+for (const button of stopButtons) {
+	button.addEventListener('pointerenter', event => {
+		if (event.pointerType === 'mouse') {
+			showTip(button);
+		}
+	});
+	button.addEventListener('pointerleave', hideTip);
+	button.addEventListener('focus', () => {
+		if (button.matches(':focus-visible')) {
+			showTip(button);
+		}
+	});
+	button.addEventListener('blur', () => {
+		if (!button.matches(':hover')) {
+			hideTip();
+		}
+	});
+}
+timelineBox.addEventListener('scroll', hideTip, { passive: true });
+
+// "Real time" sits in the bar where the bar has room. On a phone it would take
+// a row of the bar for itself.
+const options = h('div', { class: 'options' });
+const realLabel = data.share
+	? null
+	: h('label', { class: 'real-time', for: 'real-time' }, realInput, ' Real time');
+const narrow = matchMedia('(max-width: 639px)');
+function placeRealTime() {
+	if (realLabel) {
+		(narrow.matches ? options : transport).append(realLabel);
 	}
 }
+placeRealTime();
+narrow.addEventListener('change', placeRealTime);
 
-// Full screen shows the clips and their controls, not the rows below.
-const playerBox = h('div', { class: 'player' }, stage, transport);
-app.append(header, notices, playerBox, rowsSection);
+// One live region for the page, so the two sides of a comparison do not say
+// the same caption twice.
+const live = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+/** Keys of what was said since the last jump, so each caption is said once. */
+const spoken = new Set<string>();
+let speech: string[] = [];
+function speak(key: string, text: string) {
+	if (!spoken.has(key)) {
+		spoken.add(key);
+		speech.push(text);
+	}
+}
+function flushSpeech() {
+	if (speech.length > 0) {
+		const text = speech.map(line => (/[.!?]$/.test(line) ? line : `${line}.`)).join(' ');
+		// A new node is announced even when its text repeats the last one.
+		live.replaceChildren(h('p', { text }));
+		speech = [];
+	}
+}
+const touchScreen = matchMedia('(hover: none) and (pointer: coarse)');
+const continueHint = () =>
+	touchScreen.matches ? 'Tap play to continue' : 'Press Space to continue';
+
+const rowsSection = data.share
+	? null
+	: h('section', { class: 'rows', 'aria-label': 'Stops in detail' }, ...data.rows.map(rowView));
+
+// Full screen shows the clips and their controls, not the rows below. The
+// player takes focus on a click, so its keys work from there.
+const playerBox = h(
+	'div',
+	{ class: `player ${data.compare ? 'compare' : 'single'}`, tabindex: '-1' },
+	stage,
+	transport,
+	options,
+	live
+);
+app.append(header, h('main', {}, notices, playerBox, transcriptView(), rowsSection));
+
+/** The text of the clips: every action caption and stop caption, step by step. */
+function transcriptView() {
+	const list = h('ol', { class: 'transcript' });
+	order.forEach((name, k) => {
+		const row = data.rows[k];
+		// The last side with the step tells it: in a comparison, its captions are the current ones.
+		const lane = lanes.findLast(candidate => candidate.stops.has(name));
+		const stop = lane?.stops.get(name);
+		const from = k === 0 || !lane ? -Infinity : timeOf(lane, k - 1);
+		const says = lane && stop ? lane.says.filter(say => say.t >= from && say.t < stop.t) : [];
+		const item = h('li', {});
+		if (!data.share) {
+			item.append(h('code', { class: 'transcript-name', text: name }));
+		}
+		for (const say of says) {
+			item.append(h('span', { class: 'transcript-say', text: say.text ?? '' }));
+		}
+		if (row.caption) {
+			item.append(h('span', { class: 'transcript-stop', text: row.caption }));
+		} else if (data.share && says.length === 0) {
+			item.append(h('span', { class: 'transcript-say', text: 'No caption' }));
+		}
+		list.append(item);
+	});
+	return h(
+		'section',
+		{ class: 'transcript-box', 'aria-labelledby': 'transcript-title' },
+		h('h2', { id: 'transcript-title', text: 'Transcript' }),
+		list
+	);
+}
 
 function rowView(row: Row) {
 	const figure = (label: string, src?: string) =>
@@ -496,17 +639,6 @@ let userPaused = true;
 let last = performance.now();
 let holdStart = 0;
 
-const timeOf = (lane: Lane, at: number): number => {
-	// A lane without this stop stays at its last stop before it.
-	for (let i = at; i >= 0; i--) {
-		const stop = lane.stops.get(order[i]);
-		if (stop) {
-			return stop.t;
-		}
-	}
-	return 0;
-};
-
 /** A pause on the last stop waits for nothing: the clip ends there and stays. */
 const pausesAt = (stop: Event | undefined, at: number) =>
 	Boolean(stop?.pause) && at < order.length - 1;
@@ -548,7 +680,6 @@ function hold() {
 	}
 	if (pausesAt(stop, index)) {
 		phase = 'waiting';
-		pausePrompt.hidden = false;
 		playButton.classList.add('paused');
 		playButton.setAttribute('aria-label', 'Continue');
 	} else {
@@ -579,7 +710,7 @@ function jumpTo(at: number) {
 		lane.arrived = true;
 		resetSays(lane, lane.target);
 	}
-	pausePrompt.hidden = true;
+	spoken.clear();
 	headFloor = 0;
 	// A jump from a pause stop leaves its Continue look on the button.
 	setPaused(userPaused);
@@ -598,7 +729,23 @@ function resetSays(lane: Lane, at: number) {
 }
 
 function markStop() {
-	stopButtons.forEach((button, i) => button.classList.toggle('current', i === index));
+	stopButtons.forEach((button, i) => {
+		button.classList.toggle('current', i === index);
+		if (i === index) {
+			button.setAttribute('aria-current', 'step');
+		} else {
+			button.removeAttribute('aria-current');
+		}
+	});
+	const item = stopButtons[index]?.parentElement;
+	if (item) {
+		const left = item.offsetLeft;
+		const right = left + item.offsetWidth;
+		const view = timelineBox.scrollLeft;
+		if (left < view || right > view + timelineBox.clientWidth) {
+			timelineBox.scrollLeft = left - (timelineBox.clientWidth - item.offsetWidth) / 2;
+		}
+	}
 	const hash = `#step-${index + 1}`;
 	if (index >= 0 && index < order.length && location.hash !== hash) {
 		// The address is then a link to this step. replaceState fires no hashchange.
@@ -798,6 +945,7 @@ function toggle() {
 			lane.video.currentTime = 0;
 			resetSays(lane, 0);
 		}
+		spoken.clear();
 		headFloor = 0;
 		setPaused(false);
 		playTo(0);
@@ -811,7 +959,6 @@ function toggle() {
 		return;
 	}
 	if (phase === 'waiting') {
-		pausePrompt.hidden = true;
 		setPaused(false);
 		playTo(index + 1);
 		markStop();
@@ -836,13 +983,39 @@ window.addEventListener('hashchange', () => {
 });
 prevButton.addEventListener('click', () => jumpTo(index - 1));
 nextButton.addEventListener('click', () => (index < 0 ? jumpTo(0) : jumpTo(index + 1)));
+// A click leaves focus on the button in Chrome, and Space there would press the
+// button again, not continue from a pause. A pointer click hands focus to the
+// player; a key press (detail 0) keeps it on the button.
+transport.addEventListener('click', event => {
+	if (event.detail > 0 && event.target instanceof Element && event.target.closest('button')) {
+		playerBox.focus({ preventScroll: true });
+	}
+});
+const FIELDS = 'input, select, textarea, [contenteditable]';
+// Space activates a focused button, link or summary; the player must not take it.
+const CONTROLS = `button, a[href], summary, ${FIELDS}`;
+
+/**
+ * The player's keys work from the page body and from inside the player, not
+ * from a field or from the rows below: a one-key shortcut there would fire
+ * while the viewer types or uses the rows.
+ */
+function keyReachesPlayer(target: EventTarget | null, key: string) {
+	if (target === document.body || target === document.documentElement) {
+		return true;
+	}
+	if (!(target instanceof Element) || !playerBox.contains(target)) {
+		return false;
+	}
+	return !target.matches(key === ' ' ? CONTROLS : FIELDS);
+}
+
 document.addEventListener('keydown', event => {
 	if (
-		event.target instanceof HTMLInputElement ||
-		event.target instanceof HTMLSelectElement ||
 		event.metaKey ||
 		event.ctrlKey ||
-		event.altKey
+		event.altKey ||
+		!keyReachesPlayer(event.target, event.key)
 	) {
 		return;
 	}
@@ -850,8 +1023,10 @@ document.addEventListener('keydown', event => {
 		event.preventDefault();
 		toggle();
 	} else if (event.key === 'ArrowRight') {
+		event.preventDefault();
 		jumpTo(index + 1);
 	} else if (event.key === 'ArrowLeft') {
+		event.preventDefault();
 		jumpTo(index - 1);
 	} else if (event.key === '<' || event.key === '>') {
 		const at = SPEEDS.indexOf(speed) + (event.key === '<' ? -1 : 1);
@@ -864,6 +1039,9 @@ document.addEventListener('keydown', event => {
 function showSkipped(lane: Lane, ms: number) {
 	lane.skipped.textContent = `Skipped ${seconds(ms)}`;
 	lane.skipped.hidden = false;
+	speech.push(
+		data.compare ? `${sideLabel(lane.side.name)} skipped ${seconds(ms)}` : lane.skipped.textContent
+	);
 	window.clearTimeout(lane.skippedTimer);
 	lane.skippedTimer = window.setTimeout(() => (lane.skipped.hidden = true), 1400);
 }
@@ -968,6 +1146,7 @@ function tick(now: number) {
 	for (const lane of lanes) {
 		draw(lane, now);
 	}
+	flushSpeech();
 	requestAnimationFrame(tick);
 }
 
@@ -1123,7 +1302,11 @@ function draw(lane: Lane, now: number) {
 		ctx.restore();
 	}
 	const text = (atStop && atStop.caption) || say?.text;
-	const pausedHere = Boolean(atStop) && phase === 'waiting';
+	// The prompt shows in one frame only: the first that has the stop.
+	const pausedHere =
+		Boolean(atStop) &&
+		phase === 'waiting' &&
+		lane === lanes.find(candidate => candidate.stops.has(order[index]));
 	if (text || pausedHere) {
 		if (lane.captionText.textContent !== (text ?? '')) {
 			lane.captionText.textContent = text ?? '';
@@ -1134,12 +1317,29 @@ function draw(lane: Lane, now: number) {
 	} else {
 		lane.caption.hidden = true;
 	}
-	lane.waiting.hidden = !(
-		data.compare &&
-		phase === 'playing' &&
-		lane.arrived &&
-		lanes.some(other => !other.arrived)
-	);
+	// Keys name the caption, not the side, so a comparison says a shared caption once.
+	if (atStop && atStop.caption) {
+		speak(`stop:${index}:${atStop.caption}`, atStop.caption);
+	} else if (say?.text) {
+		// By step and by the count of the same text before it in the step, not by
+		// the lane's index: one side can have an extra caption earlier.
+		const from = index > 0 ? timeOf(lane, index - 1) : -Infinity;
+		const nth = lane.says.filter(
+			other => other.text === say.text && other.t >= from && other.t < say.t
+		).length;
+		speak(`say:${index}:${nth}:${say.text}`, say.text);
+	}
+	if (pausedHere) {
+		speak(`pause:${index}`, continueHint());
+	}
+	const waiting =
+		data.compare && phase === 'playing' && lane.arrived && lanes.some(other => !other.arrived);
+	lane.waiting.hidden = !waiting;
+	lane.waitingSince = waiting ? (lane.waitingSince ?? now) : undefined;
+	// One side nearly always arrives a few frames first: only a real wait is said.
+	if (lane.waitingSince !== undefined && now - lane.waitingSince > 600) {
+		speak(`waiting:${index}:${lane.side.name}`, lane.waiting.textContent ?? '');
+	}
 
 	for (const press of lane.presses) {
 		const age = at - press.t;
