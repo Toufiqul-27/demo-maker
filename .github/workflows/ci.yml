@@ -54,6 +54,9 @@ jobs:
       matrix:
         # The lowest Node that package.json allows, and the newest.
         node: ['26', 'current']
+    env:
+      FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-shared-9.0.tar.xz
+      FFMPEG_SHA256: 90a42a7d9689c031beacc3d03b139fd8243351d616988e8a74188df949fe5d08
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,17 +74,33 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # The clips are AV1 (libsvtav1) and the stills are WebP (libwebp). The
-      # man-db index update after an apt install takes minutes on a runner, and
-      # no step reads a man page.
-      - name: Install ffmpeg
+      # The clips are AV1 (libsvtav1) and the stills are WebP (libwebp). apt
+      # pulls 87 packages for ffmpeg on every run, so a pinned build stays in
+      # the cache. The shared build is half the size of the static one, and its
+      # binaries find their libraries through an rpath of $ORIGIN/../lib.
+      # BtbN keeps its month-end builds; it deletes the daily ones.
+      - name: Restore ffmpeg
+        id: ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ env.FFMPEG_SHA256 }}
+
+      - name: Download ffmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
-          echo 'man-db man-db/auto-update boolean false' | sudo debconf-set-selections
-          sudo rm -f /var/lib/man-db/auto-update
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
-          ffmpeg -hide_banner -encoders | grep -q libsvtav1
-          ffmpeg -hide_banner -encoders | grep -q ' libwebp '
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/ffmpeg.tar.xz" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.tar.xz" | sha256sum --check --strict -
+          mkdir -p ~/ffmpeg
+          tar --extract --xz --file "$RUNNER_TEMP/ffmpeg.tar.xz" --directory ~/ffmpeg \
+            --strip-components=1 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' '*/lib/*.so*'
+
+      - name: Put ffmpeg on the PATH
+        run: |
+          echo "$HOME/ffmpeg/bin" >> "$GITHUB_PATH"
+          ~/ffmpeg/bin/ffmpeg -hide_banner -encoders | grep -q libsvtav1
+          ~/ffmpeg/bin/ffmpeg -hide_banner -encoders | grep -q ' libwebp '
+          ~/ffmpeg/bin/ffprobe -hide_banner -version
 
       # The runner image has Google Chrome, and so the libraries that Chromium
       # needs: `--with-deps` would spend minutes in apt for nothing.
