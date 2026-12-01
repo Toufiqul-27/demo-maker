@@ -3,9 +3,11 @@
 ## Set up
 
 You need Node 26 or later, pnpm (Corepack gives the version that
-`package.json` names), and `ffmpeg` with `libsvtav1` and `libwebp`.
+`package.json` names), and `ffmpeg` with `libsvtav1`, `libwebp` and `libx264`,
+with `ffprobe`. Node 26 no longer bundles Corepack, so install it once.
 
 ```bash
+npm install --global corepack
 corepack enable
 pnpm install
 pnpm exec playwright install chromium

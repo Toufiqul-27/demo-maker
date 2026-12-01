@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
 import { main, readOverrides } from '../cli.ts';
 import { startServer, type TestServer } from './fixtures/server.ts';
@@ -87,6 +87,7 @@ export default {
 		);
 		const out = path.join(dir, 'run');
 		mkdirSync(path.join(out, 'before2'), { recursive: true });
+		writeFileSync(path.join(out, 'source.json'), JSON.stringify({ script }));
 		writeFileSync(path.join(out, 'before2', 'timeline.json'), '{}');
 		await expect(main(['run', script, '--base', server.url, '--out', out])).resolves.toBe(0);
 		expect(existsSync(path.join(out, 'before2'))).toBe(false);
@@ -104,4 +105,112 @@ export default {
 	it('prints usage and fails with no command', async () => {
 		await expect(main([])).resolves.toBe(1);
 	});
+
+	it('prints usage and succeeds with --help', async () => {
+		await expect(main(['--help'])).resolves.toBe(0);
+	});
+});
+
+describe('demo CLI, with an earlier run', () => {
+	const GOOD = `export default { title: 'Good', viewport: { width: 640, height: 400 }, async run(demo) { await demo.goto('/'); await demo.stop('start'); } };\n`;
+
+	/** A folder with a script and a good run of it in `run`. */
+	const withRun = async () => {
+		const dir = tempDir('demo-cli-');
+		const script = path.join(dir, 'demo.ts');
+		writeFileSync(script, GOOD);
+		const out = path.join(dir, 'run');
+		await expect(main(['run', script, '--base', server.url, '--out', out])).resolves.toBe(0);
+		return { dir, script, out, report: path.join(out, 'report', 'index.html') };
+	};
+
+	const stderrOf = async (run: () => Promise<unknown>) => {
+		let text = '';
+		const spy = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => {
+			text += String(chunk);
+			return true;
+		});
+		try {
+			return { result: await run().catch((error: unknown) => error), text };
+		} finally {
+			spy.mockRestore();
+		}
+	};
+
+	it('touches nothing when the command, a flag or a value is wrong', async () => {
+		const { script, out, report } = await withRun();
+		const before = readFileSync(report, 'utf8');
+		for (const args of [
+			['recrod', script, '--after', server.url, '--out', out],
+			['run', script, '--out', out],
+			['record', script, '--after', server.url, '--out', out],
+			['run', script, '--base', server.url, '--out', out, '--codec', 'vp9'],
+			['run', script, '--base', server.url, '--out', out, '--side', '..'],
+			['run', script, '--base', server.url, '--out', out, '--side', ''],
+		]) {
+			const { result } = await stderrOf(() => main(args));
+			expect(result === 1 || result instanceof Error, args.join(' ')).toBe(true);
+			expect(readFileSync(report, 'utf8'), args.join(' ')).toBe(before);
+		}
+	}, 120_000);
+
+	it('refuses an --out that holds files of something else', async () => {
+		const dir = tempDir('demo-cli-');
+		const script = path.join(dir, 'demo.ts');
+		writeFileSync(script, GOOD);
+		mkdirSync(path.join(dir, 'demo'));
+		writeFileSync(path.join(dir, 'demo', 'keep.ts'), 'keep');
+		await expect(main(['run', script, '--base', server.url, '--out', dir])).rejects.toThrow(
+			'holds files that are not a demo run'
+		);
+		expect(readFileSync(path.join(dir, 'demo', 'keep.ts'), 'utf8')).toBe('keep');
+	});
+
+	it('keeps the last good run when a run fails, and says why in full', async () => {
+		const { dir, out, report } = await withRun();
+		const good = readFileSync(report, 'utf8');
+		// A file of its own: an import is cached by its path.
+		const bad = path.join(dir, 'bad.ts');
+		writeFileSync(
+			bad,
+			`export default { title: 'Bad', viewport: { width: 640, height: 400 }, async run(demo) { await demo.goto('/'); await demo.stop('start'); await demo.page.locator('#nothing-here').click({ timeout: 300 }); } };\n`
+		);
+		const { result, text } = await stderrOf(() =>
+			main(['run', bad, '--base', server.url, '--out', out])
+		);
+		expect(result).toBe(1);
+		expect(text).toContain('demo stopped at');
+		expect(text).toContain('#nothing-here');
+		expect(readFileSync(report, 'utf8')).toBe(good);
+		expect(existsSync(`${out}.failed/report/index.html`)).toBe(true);
+		expect(existsSync(`${out}.new`)).toBe(false);
+	}, 120_000);
+
+	it('says when a report folder is missing', async () => {
+		await expect(main(['report', path.join(tempDir('demo-cli-'), 'nothing')])).rejects.toThrow(
+			'no run folder at'
+		);
+	});
+
+	it('records the noise run of a change, and its masking reaches the report', async () => {
+		const dir = tempDir('demo-cli-');
+		const script = path.join(dir, 'demo.ts');
+		// The heading reads and looks different on every run, like a clock. Its
+		// text is hidden: glyphs of another width would change pixels outside it.
+		writeFileSync(
+			script,
+			`export default { title: 'Clock', viewport: { width: 640, height: 400 }, async run(demo) { await demo.goto('/'); await demo.page.evaluate(() => { const h1 = document.querySelector('h1'); const c = () => Math.floor(Math.random() * 256); h1.textContent = 'Now ' + Math.random(); h1.style.color = 'transparent'; h1.style.background = 'rgb(' + c() + ',' + c() + ',' + c() + ')'; }); await demo.stop('start'); } };\n`
+		);
+		const out = path.join(dir, 'run');
+		await expect(
+			main(['record', script, '--before', server.url, '--after', server.url, '--out', out])
+		).resolves.toBe(0);
+		expect(existsSync(path.join(out, 'before2', 'timeline.json'))).toBe(true);
+		const html = readFileSync(path.join(out, 'report', 'index.html'), 'utf8');
+		const data = JSON.parse(
+			/<script id="demo-data" type="application\/json">(.*?)<\/script>/s.exec(html)![1]
+		) as { rows: { status: string; aria: { noise: number } }[] };
+		expect(data.rows[0].status).toBe('unchanged');
+		expect(data.rows[0].aria.noise).toBeGreaterThan(0);
+	}, 180_000);
 });

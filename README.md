@@ -29,9 +29,18 @@ npm install --save-dev @slickrock/demo-maker
 npx playwright install chromium
 ```
 
-It needs Node 26 or later, and `ffmpeg` with `libsvtav1` (the clips are AV1)
-and `libwebp` (the stills are WebP) on the `PATH`. Most Linux distributions
-and Homebrew build `ffmpeg` with both.
+It needs Node 26 or later, and `ffmpeg` and `ffprobe` on the `PATH`. `ffmpeg`
+needs `libsvtav1` (the clips are AV1) and `libwebp` (the stills are WebP). Most
+Linux distributions and Homebrew build `ffmpeg` with both, and bring `ffprobe`
+with it.
+
+### AV1 or H.264
+
+The clips are AV1 by default: the smallest files, about 0.5 MB for a 20 s
+clip. Safari plays AV1 only on Apple devices with AV1 hardware (iPhone 15 Pro,
+M3 Macs and later). `--codec h264` makes H.264 clips: larger files that every
+browser plays. Use it for clips that go to a wide audience. It needs `ffmpeg`
+with `libx264`.
 
 ## A script
 
@@ -58,8 +67,10 @@ export default {
 ```
 
 A script sets `kind: 'feature'` for something new: it records one clip. The
-default, `kind: 'change'`, records before and after. Paths are relative to the
-base URL. `demo.page` is the Playwright page, for
+default, `kind: 'change'`, records before and after. Paths resolve against the
+base URL as a link does: `/tasks` goes from the host root, `tasks` from the
+base URL's folder. The first `demo.goto` opens the clip, so a caption on it
+does not show. `demo.page` is the Playwright page, for
 steps the API does not cover. `demo.side` names the side that runs, for a
 script that must differ between before and after. Stop names are kebab-case
 and unique. The script runs as TypeScript with Node's type stripping, so it
@@ -84,8 +95,22 @@ npx demo-maker report runs/two
 `record` follows the script's kind: one clip from `--after` for a feature, or
 `before`, `before2` (the noise run; `--no-noise-run` skips it) and `after` for
 a change. `compare` is another name for it. `run` records one clip of any
-script. Each writes `<out>/report/index.html`.
-Open it from disk. `--storage-state <file>` signs the browser in.
+script, as the side `--side` names (default `demo`). Each writes
+`<out>/report/index.html`. Open it from disk.
+
+| Option                    | What it does                                         |
+| ------------------------- | ---------------------------------------------------- |
+| `--storage-state <file>`  | Signs the browser in with a Playwright storage state |
+| `--stops <file>`          | A `stops.json` other than the one next to the script |
+| `--codec av1\|h264`       | The clip codec (default `av1`)                       |
+| `--device desktop\|phone` | The screen, in place of the script's own             |
+| `--headed`                | Shows the browser                                    |
+
+The run records into `<out>.new` and takes the place of `<out>` when it is
+done. `--out` must be empty, new, or an earlier run. When a side fails, the
+command prints the error in full, with the locator it waited for, and exits
+with 1. A failed run does not replace a good one: it goes to `<out>.failed`,
+and `<out>` keeps the last good report.
 
 Space plays, pauses and continues; the arrow keys step through the stops; `<`
 and `>` change the speed (0.5× to 2×); `f` goes full screen. "Real time" plays

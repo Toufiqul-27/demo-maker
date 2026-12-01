@@ -48,18 +48,16 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "new=$new" >>"$GITHUB_OUTPUT"
 
-  publish:
-    name: Publish to npm
+  # The dev tools run here, with no id-token: a dev dependency that went bad
+  # could build a bad package, but it cannot publish one.
+  build:
+    name: Build the package
     needs: check
     if: needs.check.outputs.new == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment:
-      name: npm
-      url: https://www.npmjs.com/package/@slickrock/demo-maker
     permissions:
       contents: read # check out the commit
-      id-token: write # npm trusted publishing and provenance
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,16 +73,49 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - name: Build, and check what npm gets
         run: pnpm pack:check
+      - name: Pack
+        run: npm pack --pack-destination package
+
+      - name: Keep the tarball for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: package/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to npm
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@slickrock/demo-maker
+    permissions:
+      id-token: write # npm trusted publishing and provenance
+    steps:
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Get the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
 
       - name: Publish
-        run: npm publish --access public --provenance
+        run: npm publish package/*.tgz --access public --provenance
 
   release:
     name: Make the GitHub release

@@ -46,6 +46,14 @@ describe('pace', () => {
 	it('does not move for a zero distance', () => {
 		expect(cursorPath({ x: 5, y: 5 }, { x: 5, y: 5 }, paceOf())).toEqual([{ x: 5, y: 5 }]);
 	});
+
+	it('moves the cursor slower at a calmer pace', () => {
+		expect(paceOf('calm').travelPerPixel).toBeGreaterThan(paceOf('brisk').travelPerPixel);
+	});
+
+	it('refuses a pace name it does not know, which a script with stripped types can pass', () => {
+		expect(() => paceOf('slow' as 'calm')).toThrow('pace is calm, normal or brisk, not slow');
+	});
 });
 
 describe('cursorPath, for any move', () => {

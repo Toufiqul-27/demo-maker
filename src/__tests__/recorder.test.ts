@@ -332,4 +332,84 @@ describe('runSide', () => {
 		const brisk = await record(walk('brisk'));
 		expect(brisk.timeline.duration).toBeLessThan(calm.timeline.duration);
 	}, 120_000);
+
+	it('keeps the last action in the clip when a wait outside an action fails', async () => {
+		const { timeline } = await record({
+			title: 'Wait fails',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.stop('start');
+				await demo.click(demo.page.locator('#save'));
+				await demo.page.locator('#missing').waitFor({ timeout: 300 });
+			},
+		});
+		const up = timeline.events.find(event => event.type === 'up');
+		const fail = timeline.events.find(event => event.type === 'fail')!;
+		expect(up).toBeDefined();
+		expect(fail.t).toBeGreaterThanOrEqual(up!.t);
+	}, 60_000);
+
+	it('keeps the call log of a failure, which names the locator', async () => {
+		const { timeline } = await record({
+			title: 'Call log',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.page.locator('#not-there').click({ timeout: 300 });
+			},
+		});
+		const fail = timeline.events.find(event => event.type === 'fail');
+		expect(fail).toMatchObject({ message: expect.stringContaining('Timeout') });
+		expect(fail?.type === 'fail' && fail.detail).toContain('#not-there');
+	}, 60_000);
+
+	it('starts the clip at the first action when the script opens the page itself', async () => {
+		const { timeline, outDir } = await record({
+			title: 'Own goto',
+			async run(demo) {
+				await demo.page.goto('/');
+				await demo.click(demo.page.locator('#save'), { caption: 'Save it' });
+				await demo.stop('saved');
+			},
+		});
+		const say = timeline.events.find(event => event.type === 'say');
+		const down = timeline.events.find(event => event.type === 'down')!;
+		expect(say).toMatchObject({ text: 'Save it' });
+		expect(down.t).toBeGreaterThan(0);
+		expect(existsSync(path.join(outDir, 'video.mp4'))).toBe(true);
+	}, 60_000);
+
+	it('shows an action caption before the cursor starts to move', async () => {
+		const { timeline } = await record({
+			title: 'Caption first',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.click(demo.page.locator('#save'), { caption: 'Save it' });
+			},
+		});
+		const say = timeline.events.find(event => event.type === 'say')!;
+		// The clip opens with one cursor event; the move's own come after the caption.
+		const moving = timeline.events.filter(
+			event => event.type === 'cursor' && event.t > 100 && event.t < say.t
+		);
+		expect(moving).toEqual([]);
+	}, 60_000);
+
+	it('fails a stop name that is not kebab-case, as it becomes a file name', async () => {
+		const { timeline } = await record({
+			title: 'Bad name',
+			async run(demo) {
+				await demo.goto('/');
+				await demo.stop('../escape');
+			},
+		});
+		expect(timeline.events.find(event => event.type === 'fail')).toMatchObject({
+			type: 'fail',
+			message: 'stop name "../escape" must be kebab-case',
+		});
+	}, 60_000);
+
+	it('shows a chord that ends in + with + as its key', () => {
+		expect(keyLabel('Control++')).toBe('Ctrl + +');
+		expect(keyLabel('+')).toBe('+');
+	});
 });

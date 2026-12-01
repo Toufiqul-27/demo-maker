@@ -90,3 +90,11 @@ describe('encodeFrames', () => {
 		expect(Math.abs((await videoDuration(out)) - 2000)).toBeLessThan(1000 / 30 + 1);
 	}, 60_000);
 });
+
+describe('run', () => {
+	it('says what to install when a tool is not on the PATH', async () => {
+		await expect(run('demo-maker-no-such-tool', [])).rejects.toThrow(
+			'demo-maker-no-such-tool is not on the PATH: install ffmpeg'
+		);
+	});
+});

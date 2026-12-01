@@ -18,17 +18,32 @@ export function run(command: string, args: string[], input?: Uint8Array): Promis
 		const err: Buffer[] = [];
 		child.stdout.on('data', chunk => out.push(chunk));
 		child.stderr.on('data', chunk => err.push(chunk));
-		child.on('error', reject);
+		child.on('error', error =>
+			reject(
+				'code' in error && error.code === 'ENOENT'
+					? new Error(
+							`${command} is not on the PATH: install ffmpeg (it brings ffprobe), built with libsvtav1 and libwebp`
+						)
+					: error
+			)
+		);
 		child.on('close', code => {
-			if (code === 0) {
-				resolve(Buffer.concat(out));
-			} else {
-				reject(
-					new Error(
-						`${command} exited with ${code}: ${Buffer.concat(err).toString().trim().slice(-2000)}`
-					)
-				);
+			if (code === null || code === 0) {
+				// null: the spawn failed, and 'error' has the cause.
+				if (code === 0) {
+					resolve(Buffer.concat(out));
+				}
+				return;
 			}
+			const text = Buffer.concat(err).toString().trim().slice(-2000);
+			const encoder = /Unknown encoder '([^']+)'/.exec(text)?.[1];
+			const hint =
+				encoder === 'libsvtav1'
+					? ' This ffmpeg has no AV1 encoder: install one built with libsvtav1, or record with --codec h264.'
+					: encoder
+						? ` This ffmpeg has no ${encoder}: install a build with it.`
+						: '';
+			reject(new Error(`${command} exited with ${code}: ${text}${hint}`));
 		});
 		child.stdin.on('error', () => {});
 		child.stdin.end(input);
@@ -141,7 +156,8 @@ export async function encodeFrames(options: {
 	});
 	// The demuxer drops the duration of the last entry; a repeat makes it count.
 	lines.push(`file '${frames[frames.length - 1].file}'`, 'option framerate 1000');
-	const list = path.join(dir, 'frames.ffconcat');
+	// Absolute, so a relative folder that starts with - is never an option.
+	const list = path.resolve(dir, 'frames.ffconcat');
 	writeFileSync(list, lines.join('\n') + '\n');
 	const video =
 		codec === 'av1'
@@ -164,7 +180,7 @@ export async function encodeFrames(options: {
 		'yuv420p',
 		'-movflags',
 		'+faststart',
-		out,
+		path.resolve(out),
 	]);
 }
 

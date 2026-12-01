@@ -19,7 +19,7 @@ export interface TypeOptions extends ActionOptions {
 }
 
 export interface DragOptions extends ActionOptions {
-	/** Keep the button down at the target, for a stop mid-drag. `release()` ends it. */
+	/** `false` keeps the button down at the target, for a stop mid-drag; `release()` ends it. The default releases. */
 	release?: boolean;
 	/** Where to press on the source, from its top left corner. The default is its middle. */
 	sourcePosition?: { x: number; y: number };
@@ -42,7 +42,10 @@ export interface StopOptions {
 export interface Demo {
 	/** The Playwright page, for steps the Demo API does not cover. */
 	readonly page: Page;
-	/** The side that runs: `before`, `before2` or `after`. A feature runs as `after`. */
+	/**
+	 * The side that runs: `before`, `before2` or `after` from `record` (a feature
+	 * runs as `after`), and the `--side` name, `demo` by default, from `run`.
+	 */
 	readonly side: string;
 	/** The base URL of this run, for an app on another host. */
 	readonly baseUrl: string;

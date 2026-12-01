@@ -63,7 +63,10 @@ export interface SayEvent {
 export interface FailEvent {
 	type: 'fail';
 	t: number;
+	/** The first line of the error. */
 	message: string;
+	/** The rest, such as Playwright's call log, which names the locator. */
+	detail?: string;
 }
 
 export type TimelineEvent =
