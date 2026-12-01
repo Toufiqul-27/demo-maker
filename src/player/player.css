@@ -76,7 +76,8 @@ h1 {
 	list-style: none;
 }
 
-.chip a {
+.chip a,
+.chip span {
 	display: inline-block;
 	padding: 3px 10px;
 	border: 1px solid var(--line);
@@ -87,7 +88,9 @@ h1 {
 	text-decoration: none;
 }
 
-.chip a::before {
+.chip a::before,
+.chip span::before,
+.badge::before {
 	content: '';
 	display: inline-block;
 	width: 7px;
@@ -141,10 +144,25 @@ h1 {
 	gap: 12px;
 }
 
+.player:focus {
+	outline: none;
+}
+
+/*
+ * Stacked clips share the height: both clips and the controls fit the window.
+ * A pinned bar would cover the lower clip, so the bar scrolls with the page.
+ */
+.player.compare {
+	--frame-max: max(120px, calc((100dvh - 210px) / 2));
+}
+
 /* Side by side from a tablet, and on a phone on its side: stacked, one clip would hide the other. */
 @media (min-width: 768px), (min-width: 560px) and (min-aspect-ratio: 3 / 2) {
 	.stage.compare {
 		grid-template-columns: 1fr 1fr;
+	}
+	.player.compare {
+		--frame-max: max(200px, calc(100dvh - 160px));
 	}
 }
 
@@ -303,17 +321,18 @@ kbd {
 	}
 }
 
-.pause-prompt {
-	display: none;
-	margin: 0;
-	color: var(--accent);
-	font-size: 12px;
-	font-weight: 600;
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
 	white-space: nowrap;
 }
 
 .transport {
-	position: sticky;
+	/* Positioned for the step tip, also when it is not pinned. */
+	position: relative;
 	bottom: 0;
 	z-index: 1;
 	display: flex;
@@ -335,6 +354,23 @@ kbd {
 	color: var(--text);
 	font: inherit;
 	cursor: pointer;
+}
+
+/* A short window has no room for a pinned bar: at 400% zoom it took more than half. */
+@media (min-height: 500px) {
+	.transport {
+		position: sticky;
+	}
+	.player.compare .transport {
+		position: relative;
+	}
+}
+
+@media (min-height: 500px) and (min-width: 768px),
+	(min-height: 500px) and (min-width: 560px) and (min-aspect-ratio: 3 / 2) {
+	.player.compare .transport {
+		position: sticky;
+	}
 }
 
 @media (hover: hover) {
@@ -397,10 +433,15 @@ kbd {
 
 /* A phone gives the timeline its own row below the buttons. */
 .timeline-box {
-	position: relative;
 	flex: 1 1 100%;
 	order: 1;
 	min-width: 0;
+	/* Room for the playhead, which reaches past the steps. */
+	padding-block: 4px;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+	scrollbar-width: thin;
 }
 
 @media (min-width: 640px) {
@@ -409,9 +450,14 @@ kbd {
 		order: 0;
 		margin: 0 6px;
 	}
-	.pause-prompt:not([hidden]) {
-		display: block;
-	}
+}
+
+.timeline-track {
+	--step-min: max(28px, calc(14px + var(--digits) * 7px));
+	position: relative;
+	min-width: calc(var(--steps) * (var(--step-min) + 2px) - 2px);
+	/* The playhead at the end reaches 1px past the track, and the box would scroll. */
+	overflow-x: clip;
 }
 
 .speed {
@@ -461,18 +507,24 @@ kbd {
 	.step,
 	.fullscreen,
 	.speed {
-		height: 40px;
+		height: 44px;
 	}
 	.step,
 	.fullscreen {
-		width: 40px;
+		width: 44px;
 	}
 	.play {
-		width: 48px;
-		height: 40px;
+		width: 52px;
+		height: 44px;
 	}
 	.segment {
-		height: 36px !important;
+		height: 44px !important;
+	}
+	.timeline-track {
+		--step-min: max(44px, calc(14px + var(--digits) * 7px));
+	}
+	.real-time {
+		min-height: 44px;
 	}
 }
 
@@ -487,9 +539,44 @@ kbd {
 	--frame-max: max(160px, calc(100dvh - 130px));
 }
 
+.player.compare:fullscreen {
+	--frame-max: max(100px, calc((100dvh - 170px) / 2));
+}
+
+@media (min-width: 768px), (min-width: 560px) and (min-aspect-ratio: 3 / 2) {
+	.player.compare:fullscreen {
+		--frame-max: max(160px, calc(100dvh - 130px));
+	}
+}
+
 .player:fullscreen .transport {
-	position: static;
+	position: relative;
 	margin-top: 0;
+}
+
+.options {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 4px;
+}
+
+.options:empty {
+	display: none;
+}
+
+.tip {
+	position: absolute;
+	z-index: 2;
+	width: max-content;
+	max-width: min(320px, 80vw);
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+	color: var(--text);
+	font-size: 12px;
+	pointer-events: none;
 }
 
 .timeline {
@@ -502,7 +589,7 @@ kbd {
 
 .segment-item {
 	flex: 1 1 0;
-	min-width: 22px;
+	min-width: var(--step-min);
 }
 
 .segment {
@@ -531,63 +618,15 @@ kbd {
 	white-space: nowrap;
 }
 
+/* The ring is at least 3:1 against the step. */
 .segment.current {
 	color: var(--text) !important;
-	box-shadow: inset 0 0 0 1px #4a5263;
+	box-shadow: inset 0 0 0 2px var(--muted);
 }
 
-/* The full step on hover or focus: the label is only a short name. */
-.segment:focus-visible::after {
-	content: attr(data-tip);
-	position: absolute;
-	bottom: calc(100% + 8px);
-	left: 50%;
-	z-index: 2;
-	padding: 6px 10px;
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	background: var(--panel);
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-	color: var(--text);
-	font-size: 12px;
-	width: max-content;
-	max-width: min(320px, 80vw);
-	white-space: normal;
-	transform: translateX(-50%);
-	pointer-events: none;
-}
-
-@media (hover: hover) {
-	.segment:hover::after {
-		content: attr(data-tip);
-		position: absolute;
-		bottom: calc(100% + 8px);
-		left: 50%;
-		z-index: 2;
-		padding: 6px 10px;
-		border: 1px solid var(--line);
-		border-radius: 6px;
-		background: var(--panel);
-		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-		color: var(--text);
-		font-size: 12px;
-		width: max-content;
-		max-width: min(320px, 80vw);
-		white-space: normal;
-		transform: translateX(-50%);
-		pointer-events: none;
-	}
-}
-
-.segment-item:first-child .segment::after {
-	left: 0;
-	transform: none;
-}
-
-.segment-item:last-child .segment::after {
-	right: 0;
-	left: auto;
-	transform: none;
+/* The timeline box clips an outline that is outside the step. */
+.transport .segment:focus-visible {
+	outline-offset: -2px;
 }
 
 .playhead {
@@ -610,6 +649,61 @@ kbd {
 	color: var(--muted);
 	font-size: 12px;
 	white-space: nowrap;
+}
+
+.transcript-box {
+	margin-top: 20px;
+}
+
+.transcript-box h2 {
+	margin: 0 0 6px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.transcript {
+	margin: 0;
+	padding-left: 2.2em;
+	column-width: 320px;
+	column-gap: 32px;
+	font-size: 13px;
+}
+
+.transcript li {
+	break-inside: avoid;
+	padding: 2px 0;
+}
+
+.transcript li::marker {
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.transcript-name {
+	margin-right: 8px;
+	color: var(--muted);
+	font:
+		12px ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		monospace;
+}
+
+.transcript-say,
+.transcript-stop {
+	display: block;
+}
+
+.transcript-name + .transcript-say,
+.transcript-name + .transcript-stop {
+	display: inline;
+}
+
+.transcript-say {
+	color: var(--muted);
 }
 
 .rows {
@@ -643,8 +737,9 @@ kbd {
 		monospace;
 }
 
+/* The status color is on the dot: as text, the softer ones fall below 4.5:1. */
 .badge {
-	color: var(--dot);
+	color: var(--text);
 	font-size: 12px;
 	font-weight: 650;
 }
@@ -739,7 +834,7 @@ summary {
 .aria .ctx,
 .aria .gap,
 .aria .noise {
-	color: #6b7280;
+	color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
