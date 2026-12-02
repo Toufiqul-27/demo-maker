@@ -3,8 +3,9 @@ name: Release assets
 # Attaches to the draft GitHub release v<version> the tarball that npm serves
 # and the SLSA provenance that npm signed when release.yml published it. A
 # person can then check the file with `gh attestation verify` and no npm.
-# GitHub refuses new files on a published release: it is immutable. Run this by
-# hand only for a release that is still a draft.
+# GitHub refuses new files on a published release: it is immutable. To finish
+# a release that a failed run left as a draft, run release.yml again: it sees
+# the release pending and attaches and publishes it.
 on:
   workflow_call:
     inputs:

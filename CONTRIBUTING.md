@@ -72,6 +72,9 @@ merged pull requests; a release that fixes a vulnerability names it there.
    draft until `release-assets.yml` attaches the tarball and its signed
    provenance, because a published release is immutable. A push that does not
    change the version publishes nothing.
+3. If the run fails after the npm publish, run the workflow again (any re-run,
+   or a later push): it finds the release pending and finishes it. A
+   prerelease version (`1.0.0-rc.1`) goes to npm under the tag `next`.
 
 ### One-time setup
 

@@ -23,10 +23,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: read # read package.json
+      contents: read # read package.json and the published releases
     outputs:
       version: ${{ steps.version.outputs.version }}
       new: ${{ steps.version.outputs.new }}
+      pending: ${{ steps.version.outputs.pending }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,9 +36,14 @@ jobs:
           persist-credentials: false
 
       # A failed registry read stops the run: it must not look like a new
-      # version, and must not hide one either.
-      - name: Compare package.json with npm
+      # version, and must not hide one either. A version on npm whose GitHub
+      # release is not published yet (a run that failed after the npm publish)
+      # is pending: this run finishes its release.
+      - name: Compare package.json with npm and the releases
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           name="$(node -p 'require("./package.json").name')"
           version="$(node -p 'require("./package.json").version')"
@@ -46,9 +53,28 @@ jobs:
           else
             new=true
           fi
-          echo "$name $version: new=$new"
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "new=$new" >>"$GITHUB_OUTPUT"
+          # This endpoint never returns a draft: a 404 is no published release.
+          pending=false
+          if [[ "$new" == false ]]; then
+            if ! out="$(gh api "repos/$GH_REPO/releases/tags/v$version" --jq .draft 2>&1)"; then
+              if [[ "$out" != *"HTTP 404"* ]]; then
+                echo "$out" >&2
+                exit 1
+              fi
+              pending=true
+            fi
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          echo "$name $version: new=$new pending=$pending prerelease=$prerelease"
+          {
+            echo "version=$version"
+            echo "new=$new"
+            echo "pending=$pending"
+            echo "prerelease=$prerelease"
+          } >>"$GITHUB_OUTPUT"
 
   # The dev tools run here, with no id-token: a dev dependency that went bad
   # could build a bad package, but it cannot publish one.
@@ -95,7 +121,7 @@ jobs:
 
   publish:
     name: Publish to npm
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -118,12 +144,20 @@ jobs:
           path: package
 
       - name: Publish
+        env:
+          # npm refuses a prerelease with no tag: it would become `latest`.
+          TAG: ${{ needs.check.outputs.prerelease == 'true' && 'next' || 'latest' }}
         # ./ makes it a file: npm reads package/x.tgz as a GitHub repository.
-        run: npm publish ./package/*.tgz --access public --provenance
+        run: npm publish ./package/*.tgz --access public --provenance --tag "$TAG"
 
   release:
     name: Make the GitHub release
     needs: [check, publish]
+    # After a new publish, or for a pending release, where publish is skipped.
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      ((needs.check.outputs.new == 'true' && needs.publish.result == 'success') ||
+      needs.check.outputs.pending == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -134,16 +168,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.check.outputs.version }}
+          NEW: ${{ needs.check.outputs.new }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "$TAG exists"
+          elif [[ "$NEW" != true ]]; then
+            # The tag must be the commit that npm published, and this run may be
+            # on a later one.
+            echo "::error::$TAG is on npm but has no release. Make the draft at the commit that published it, then run this workflow again."
+            exit 1
           else
-            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+            flags=()
+            if [[ "$PRERELEASE" == true ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes "${flags[@]}"
           fi
 
   assets:
     name: Attach the release assets
     needs: [check, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: write # upload the release assets
     uses: $/.github/workflows/release-assets.yml
@@ -153,6 +199,7 @@ jobs:
   publish-release:
     name: Publish the GitHub release
     needs: [check, assets]
+    if: ${{ !cancelled() && needs.assets.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -163,4 +210,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.check.outputs.version }}
-        run: gh release edit "$TAG" --draft=false --latest
+          LATEST: ${{ needs.check.outputs.prerelease == 'true' && 'false' || 'true' }}
+        run: gh release edit "$TAG" --draft=false --latest="$LATEST"
