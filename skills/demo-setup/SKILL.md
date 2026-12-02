@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.2.1'
+  library_version: '0.2.2'
 ---
 
 # Set up a project for demo clips
@@ -93,7 +93,9 @@ const plan =
 for (const [side, commit] of plan) {
 	const { baseUrl, storageState } = await serve(commit); // the project's own steps 1 to 5
 	await warmUp([baseUrl], storageState);
-	await runSide({ script, baseUrl, outDir: path.join(runDir, side), side, storageState });
+	// The noise run repeats before: the script sees it as before.
+	const seen = side === 'before2' ? 'before' : side;
+	await runSide({ script, baseUrl, outDir: path.join(runDir, side), side: seen, storageState });
 	await stopServing();
 }
 await buildReport({

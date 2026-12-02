@@ -72,7 +72,7 @@ base URL as a link does: `/tasks` goes from the host root, `tasks` from the
 base URL's folder. The first `demo.goto` opens the clip, so a caption on it
 does not show. `demo.page` is the Playwright page, for
 steps the API does not cover. `demo.side` names the side that runs, for a
-script that must differ between before and after. Stop names are kebab-case
+script that must differ between before and after (the noise run is `before`). Stop names are kebab-case
 and unique. The script runs as TypeScript with Node's type stripping, so it
 keeps to erasable syntax: `import type` and type annotations, no `enum`.
 

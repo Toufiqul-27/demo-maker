@@ -253,7 +253,7 @@ export async function main(argv: string[]) {
 		} else if (values.before) {
 			sides.push({ side: 'before', baseUrl: values.before, seen: 'before' });
 			if (!values['no-noise-run']) {
-				sides.push({ side: 'before2', baseUrl: values.before, seen: 'before2' });
+				sides.push({ side: 'before2', baseUrl: values.before, seen: 'before' });
 			}
 			sides.push({ side: 'after', baseUrl: values.after, seen: 'after' });
 		}
