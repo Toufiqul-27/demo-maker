@@ -1,9 +1,10 @@
 name: Release assets
 
-# Attaches to the GitHub release v<version> the tarball that npm serves and the
-# SLSA provenance that npm signed when release.yml published it. A person can
-# then check the file with `gh attestation verify` and no npm. Run it by hand
-# for a release made before this workflow.
+# Attaches to the draft GitHub release v<version> the tarball that npm serves
+# and the SLSA provenance that npm signed when release.yml published it. A
+# person can then check the file with `gh attestation verify` and no npm.
+# GitHub refuses new files on a published release: it is immutable. Run this by
+# hand only for a release that is still a draft.
 on:
   workflow_call:
     inputs:

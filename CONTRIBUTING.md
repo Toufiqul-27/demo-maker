@@ -68,9 +68,10 @@ merged pull requests; a release that fixes a vulnerability names it there.
 1. Set `version` in `package.json`, and merge that to `main`.
 2. Approve the run in the `npm` environment. When npm does not have the
    version yet, the workflow publishes it, and then makes the GitHub release
-   `v<version>` with notes from the merged pull requests, and attaches the
-   tarball and its signed provenance (`release-assets.yml`). A push that does
-   not change the version publishes nothing.
+   `v<version>` with notes from the merged pull requests. The release is a
+   draft until `release-assets.yml` attaches the tarball and its signed
+   provenance, because a published release is immutable. A push that does not
+   change the version publishes nothing.
 
 ### One-time setup
 
