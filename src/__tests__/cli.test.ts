@@ -262,6 +262,23 @@ describe('demo CLI, with an earlier run', () => {
 		);
 	});
 
+	it('shows the noise run to the script as before, the side it repeats', async () => {
+		const dir = tempDir('demo-cli-');
+		const script = path.join(dir, 'demo.ts');
+		writeFileSync(
+			script,
+			`export default { title: 'Sides', viewport: { width: 640, height: 400 }, async run(demo) { if (demo.side !== 'before' && demo.side !== 'after') { throw new Error('side ' + demo.side); } await demo.goto('/'); await demo.stop('start'); } };\n`
+		);
+		const out = path.join(dir, 'run');
+		await expect(
+			main(['record', script, '--before', server.url, '--after', server.url, '--out', out])
+		).resolves.toBe(0);
+		const noise = JSON.parse(readFileSync(path.join(out, 'before2', 'timeline.json'), 'utf8')) as {
+			events: { type: string }[];
+		};
+		expect(noise.events.some(event => event.type === 'fail')).toBe(false);
+	}, 180_000);
+
 	it('records the noise run of a change, and its masking reaches the report', async () => {
 		const dir = tempDir('demo-cli-');
 		const script = path.join(dir, 'demo.ts');

@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.2.1'
+  library_version: '0.2.2'
 ---
 
 # Demo clips
@@ -147,7 +147,7 @@ takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
 - Captions are short and in sentence case, with no internal names, ids or
   jargon.
 - In a change, before and after run the same script; `demo.side` says which
-  (a feature runs as `after`).
+  (a feature runs as `after`, and the noise run `before2` as `before`).
   Where before lacks a step, `return` after the last shared stop. The
   after-only stops show as "new" and need no `reason`. When before has nothing
   of the action, the script is a feature, not a change.
