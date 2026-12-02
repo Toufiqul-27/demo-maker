@@ -1,5 +1,7 @@
 # @slickrock/demo-maker
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nascosto/demo-maker/badge)](https://scorecard.dev/viewer/?uri=github.com/nascosto/demo-maker)
+
 Records a scripted walk through a web app as a clip that a person can follow.
 A new feature gets one clip. A change gets a before run and an after run of the
 same script, compared in one report.
@@ -34,6 +36,19 @@ It needs Node 26 or later, and `ffmpeg` and `ffprobe` on the `PATH`. `ffmpeg`
 needs `libsvtav1` (the clips are AV1) and `libwebp` (the stills are WebP). Most
 Linux distributions and Homebrew build `ffmpeg` with both, and bring `ffprobe`
 with it.
+
+### Verify a release
+
+npm checks the package's provenance when it installs it (`npm audit
+signatures`). Each GitHub release also carries the tarball that npm serves and
+its signed SLSA provenance, so the file can be checked without npm:
+
+```bash
+gh attestation verify demo-maker-1.2.3.tgz \
+  --bundle demo-maker-1.2.3.tgz.sigstore.json --digest-alg sha512 \
+  --repo nascosto/demo-maker \
+  --signer-workflow nascosto/demo-maker/.github/workflows/release.yml
+```
 
 ### AV1 or H.264
 
@@ -170,8 +185,9 @@ its `package.json`.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem as
-[SECURITY.md](SECURITY.md) says, not in a public issue.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report a bug or ask a question in
+[the issues](https://github.com/nascosto/demo-maker/issues). Report a security
+problem as [SECURITY.md](SECURITY.md) says, not in a public issue.
 
 ## License
 
