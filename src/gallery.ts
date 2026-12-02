@@ -8,6 +8,33 @@ import { escapeHtml } from './report.ts';
 /** The screenshot files a gallery pairs. */
 const SHOT = /\.(png|webp|jpe?g)$/i;
 
+/** What a gallery folder holds: a folder that holds other things is refused. */
+const GALLERY_MARK = '.demo-gallery';
+
+const inside = (dir: string, parent: string) =>
+	dir === parent || dir.startsWith(`${parent}${path.sep}`);
+
+/**
+ * Refuses an `out` that a gallery would harm: it empties its before, after
+ * and diff folders, so `out` must not be, hold or sit in a source folder, and
+ * must be new, empty or an earlier gallery.
+ */
+function checkGalleryOut(out: string, sources: string[]) {
+	const target = path.resolve(out);
+	for (const source of sources.map(dir => path.resolve(dir))) {
+		if (inside(target, source) || inside(source, target)) {
+			throw new Error(`--out ${out} is or holds ${source}: pick a folder of its own`);
+		}
+	}
+	if (
+		existsSync(target) &&
+		readdirSync(target).length > 0 &&
+		!existsSync(path.join(target, GALLERY_MARK))
+	) {
+		throw new Error(`${out} holds other files: pick an empty folder, or an earlier gallery folder`);
+	}
+}
+
 interface Row {
 	name: string;
 	/** Why there is no comparison: new, or the sizes differ. */
@@ -34,6 +61,7 @@ export async function gallery(options: {
 	if (!existsSync(after)) {
 		throw new Error(`no folder ${after}`);
 	}
+	checkGalleryOut(out, [before, after]);
 	const names = readdirSync(after)
 		.filter(name => SHOT.test(name))
 		.sort();
@@ -58,7 +86,8 @@ export async function gallery(options: {
 			rows.push({ name, status: result.note ?? 'the sizes differ' });
 			continue;
 		}
-		const comparison = `${name.replace(SHOT, '')}.webp`;
+		// The whole name: a.png and a.webp each get a comparison of their own.
+		const comparison = `${name}.webp`;
 		await writeWebp(path.join(out, 'diff', comparison), result.overlay);
 		rows.push({
 			name,
@@ -96,6 +125,7 @@ export async function gallery(options: {
 		return `<section><h2>${escapeHtml(row.name)} <small>${escapeHtml(state)}</small></h2><div class="row">${images.join('')}</div></section>`;
 	});
 	const changed = rows.filter(row => (row.changed ?? 0) > 0 || row.status === 'new').length;
+	writeFileSync(path.join(out, GALLERY_MARK), '');
 	const page = path.join(out, 'index.html');
 	writeFileSync(
 		page,

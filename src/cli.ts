@@ -8,7 +8,7 @@ import { gallery } from './gallery.ts';
 import type { Codec } from './media.ts';
 import { runSide, sizeOfRun, snapshot } from './recorder.ts';
 import { buildReview, buildShare, type GallerySource } from './review.ts';
-import { failuresOf, SIDES, settleRun, startRun } from './run.ts';
+import { failuresOf, isRunFolder, SIDES, settleRun, startRun } from './run.ts';
 import type { DemoScript, Device } from './script.ts';
 import { scriptSizes, type Size, sizesOf } from './sizes.ts';
 import { stopsOf, type Timeline } from './timeline.ts';
@@ -77,7 +77,27 @@ export function deviceOf(value: string | undefined): Device | undefined {
 	return value;
 }
 
-const COMMANDS = new Set(['record', 'try', 'shot', 'review', 'gallery', 'share']);
+/** The flags each command takes: a flag it does not use is a mistake, not a no-op. */
+const FLAGS: Record<string, string[]> = {
+	record: [
+		'before',
+		'after',
+		'out',
+		'part',
+		'sizes',
+		'codec',
+		'storage-state',
+		'no-noise-run',
+		'headed',
+	],
+	try: ['base', 'out', 'side', 'size', 'codec', 'storage-state', 'headed'],
+	shot: ['out', 'size', 'storage-state'],
+	review: ['out', 'gallery', 'title'],
+	gallery: ['out', 'title'],
+	share: ['out', 'parts', 'sizes', 'title'],
+};
+
+const COMMANDS = new Set(Object.keys(FLAGS));
 
 /** What a run folder holds. A run replaces the folder, so it may hold nothing else. */
 const RUN_ENTRIES = new Set([...SIDES, 'source.json']);
@@ -157,12 +177,18 @@ async function recordRun(options: {
 	size: Size;
 	part: string;
 	common: { storageState?: string; headed?: boolean; codec: Codec };
+	isTry?: boolean;
 }): Promise<{ placed: string; failures: string[] }> {
 	const { script, runDir, size } = options;
 	// The run records beside the old one, which stays until this one is done.
 	const stage = `${runDir}.new`;
 	rmSync(stage, { recursive: true, force: true });
-	startRun(stage, options.scriptFile, { part: options.part, size: size.name, title: script.title });
+	startRun(stage, options.scriptFile, {
+		part: options.part,
+		size: size.name,
+		title: script.title,
+		...(options.isTry ? { try: true } : {}),
+	});
 	for (const { side, baseUrl, seen } of options.sides) {
 		process.stderr.write(`demo: recording ${side} on ${size.name} from ${baseUrl}\n`);
 		await runSide({
@@ -224,6 +250,12 @@ export async function main(argv: string[]) {
 	if (!COMMANDS.has(command)) {
 		process.stderr.write(`demo: unknown command ${command}\n\n${USAGE}\n`);
 		return 1;
+	}
+	const unused = Object.keys(values).filter(
+		flag => flag !== 'help' && !FLAGS[command].includes(flag)
+	);
+	if (unused.length) {
+		throw new Error(`${command} takes no ${unused.map(flag => `--${flag}`).join(', ')}`);
 	}
 	// Every check comes before the first file is touched.
 	const codec = codecOf(values.codec);
@@ -300,6 +332,7 @@ export async function main(argv: string[]) {
 			size,
 			part: '',
 			common,
+			isTry: true,
 		});
 		const timeline = JSON.parse(
 			readFileSync(path.join(placed, 'demo', 'timeline.json'), 'utf8')
@@ -336,6 +369,12 @@ export async function main(argv: string[]) {
 	const part = partOf(values.part);
 	const sizes = sizesOf(values.sizes) ?? scriptSizes(script);
 	const demoDir = realOut(values.out);
+	// The old --out was a run folder: runs put inside it would hide behind it.
+	if (isRunFolder(demoDir)) {
+		throw new Error(
+			`--out ${demoDir} is a run folder of an older version: record into a new demo folder`
+		);
+	}
 	const runDirs = sizes.map(size => runFolderOf(demoDir, part, size));
 	for (const runDir of [demoDir, ...runDirs]) {
 		const cwd = process.cwd();

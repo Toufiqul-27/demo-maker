@@ -17,7 +17,7 @@ export interface TabEntry {
 
 /** A size's tab label: `Laptop`, `Phone`, `1080 × 480`, `1080 × 480 touch`. */
 export function sizeLabel(name: string): string {
-	if (name in SIZES) {
+	if (Object.hasOwn(SIZES, name)) {
 		return name[0].toUpperCase() + name.slice(1);
 	}
 	const match = /^(\d+)x(\d+)(-touch)?$/.exec(name);
@@ -58,7 +58,8 @@ const render = () => {
 	if (sizeList) {
 		sizeList.hidden = sizes.filter(Boolean).length < 2;
 	}
-	history.replaceState(null, '', '#' + [state.part, state.size].filter(Boolean).join('/'));
+	// The main part is main in the address, so a part named like a size stays apart.
+	history.replaceState(null, '', '#' + [state.part || 'main', state.size].filter(Boolean).join('/'));
 };
 for (const list of document.querySelectorAll('[role="tablist"]')) {
 	const pick = tab => {
@@ -83,12 +84,17 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
 		});
 	}
 }
-const [first, second] = decodeURIComponent(location.hash.slice(1)).split('/');
-if (data.some(item => item.part === first)) {
-	state.part = first;
+let hash = '';
+try {
+	hash = decodeURIComponent(location.hash.slice(1));
+} catch {
+	// A broken address opens the first tab.
+}
+const [first, second] = hash.split('/');
+const part = first === 'main' ? '' : first;
+if (first && data.some(item => item.part === part)) {
+	state.part = part;
 	state.size = second ?? state.size;
-} else if (first) {
-	state.size = first;
 }
 render();
 `;

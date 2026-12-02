@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vite-plus/test';
 
+import { gallery } from '../gallery.ts';
 import { writeWebp } from '../media.ts';
 import { tabsPage } from '../pages.ts';
 import { buildReview, buildShare } from '../review.ts';
@@ -69,6 +70,33 @@ describe('the runs of a demo', () => {
 			part: 'add-team',
 			size: 'phone',
 		});
+	});
+
+	it('leaves a try out of a demo, and reads the size of an older run from its timeline', () => {
+		const demo = tempDir('demo-try-');
+		fakeRun(path.join(demo, 'main', 'laptop'), { size: 'laptop', at: '2026-01-01T00:00:00Z' });
+		const tried = path.join(demo, 'tried');
+		fakeRun(tried, { size: 'laptop', at: '2026-02-01T00:00:00Z' });
+		writeFileSync(
+			path.join(tried, 'run.json'),
+			JSON.stringify({
+				...JSON.parse(readFileSync(path.join(tried, 'run.json'), 'utf8')),
+				try: true,
+			})
+		);
+		expect(latestRuns(demo).map(run => path.basename(run.dir))).toEqual(['laptop']);
+		// The try folder itself still shows its run.
+		expect(latestRuns(tried).map(run => run.dir)).toEqual([tried]);
+
+		const old = tempDir('demo-old-');
+		fakeRun(old, {});
+		writeFileSync(path.join(old, 'run.json'), '{}');
+		const timeline = path.join(old, 'demo', 'timeline.json');
+		writeFileSync(
+			timeline,
+			JSON.stringify({ ...JSON.parse(readFileSync(timeline, 'utf8')), device: 'phone' })
+		);
+		expect(latestRuns(old)[0].info.size).toBe('phone');
 	});
 
 	it('keeps the newest run of each part and size, main part first', () => {
@@ -147,7 +175,7 @@ describe('review and share', () => {
 		expect(html).toContain('"src":"main/phone/report/index.html"');
 		expect(html).toMatch(/data-part=":gallery-1"[^>]*>Screenshots</);
 		expect(existsSync(path.join(demo, 'main', 'laptop', 'report', 'index.html'))).toBe(true);
-		expect(existsSync(path.join(demo, 'review-gallery-1', 'diff', 'home.webp'))).toBe(true);
+		expect(existsSync(path.join(demo, 'review-gallery-1', 'diff', 'home.webp.webp'))).toBe(true);
 	});
 
 	it('refuses a demo folder with no run', async () => {
@@ -169,6 +197,42 @@ describe('review and share', () => {
 		expect(run).not.toContain('stops/start.webp');
 		expect(run).not.toContain('"name":"start"');
 		expect(run).toContain('The start');
+	});
+
+	it("keeps a host's own files in the share folder", () => {
+		const demo = tempDir('demo-share-');
+		fakeRun(path.join(demo, 'main', 'laptop'), { size: 'laptop' });
+		const out = tempDir('demo-public-');
+		buildShare({ demoDir: demo, out });
+		writeFileSync(path.join(out, 'CNAME'), 'demos.example.com');
+		buildShare({ demoDir: demo, out });
+		expect(readFileSync(path.join(out, 'CNAME'), 'utf8')).toBe('demos.example.com');
+		expect(existsSync(path.join(out, 'main', 'laptop', 'index.html'))).toBe(true);
+		expect(existsSync(`${out}.new`)).toBe(false);
+	});
+
+	it('never writes a gallery over its sources or into a folder of other files', async () => {
+		const shots = tempDir('demo-shots-');
+		for (const side of ['before', 'after']) {
+			mkdirSync(path.join(shots, side));
+			await writeWebp(path.join(shots, side, 'a.png'), {
+				width: 2,
+				height: 2,
+				data: new Uint8Array(16).fill(200),
+			});
+		}
+		const sources = { before: path.join(shots, 'before'), after: path.join(shots, 'after') };
+		await expect(gallery({ ...sources, out: shots })).rejects.toThrow(/is or holds/);
+		await expect(gallery({ ...sources, out: sources.after })).rejects.toThrow(/is or holds/);
+		expect(existsSync(path.join(shots, 'before', 'a.png'))).toBe(true);
+		const mine = tempDir('demo-mine-');
+		writeFileSync(path.join(mine, 'notes.txt'), 'mine');
+		await expect(gallery({ ...sources, out: mine })).rejects.toThrow(/holds other files/);
+		const out = path.join(tempDir('demo-gallery-'), 'g');
+		await gallery({ ...sources, out });
+		// An earlier gallery is fine to write over.
+		await gallery({ ...sources, out });
+		expect(existsSync(path.join(out, 'diff', 'a.png.webp'))).toBe(true);
 	});
 
 	it('never writes into a folder that holds other files', () => {

@@ -141,15 +141,19 @@ export async function snapshot(options: {
 	size?: Size | string;
 	/** Older callers: `phone` in place of `size`. */
 	device?: Device;
+	/** Older callers: a size of this width and height. */
+	viewport?: { width: number; height: number };
 }): Promise<string> {
 	const size =
-		options.size === undefined
-			? options.device === 'phone'
-				? SIZES.phone
-				: SIZES.laptop
-			: typeof options.size === 'string'
+		options.size !== undefined
+			? typeof options.size === 'string'
 				? sizeOf(options.size)
-				: options.size;
+				: options.size
+			: options.device === 'phone'
+				? SIZES.phone
+				: options.viewport
+					? sizeOf(`${options.viewport.width}x${options.viewport.height}`)
+					: SIZES.laptop;
 	const browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({

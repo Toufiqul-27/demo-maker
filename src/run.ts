@@ -25,6 +25,8 @@ export interface RunInfo {
 	title?: string;
 	/** When the run was recorded, as an ISO time. */
 	at?: string;
+	/** A quick check of a script, not a run of the demo: a review of a demo leaves it out. */
+	try?: boolean;
 }
 
 /** The folders and files of a run that a new run replaces. */
@@ -140,13 +142,35 @@ const isRun = (dir: string) =>
 	existsSync(path.join(dir, 'source.json')) &&
 	['demo', 'before', 'after'].some(side => existsSync(path.join(dir, side, 'timeline.json')));
 
+/** Whether a folder is a run: a demo folder must not be one. */
+export const isRunFolder = (dir: string) => isRun(dir);
+
+/**
+ * The size of a run: its info, else the size or device in its timeline, as
+ * older runs kept only those.
+ */
+function sizeOfFound(dir: string, info: RunInfo): string {
+	if (info.size) {
+		return info.size;
+	}
+	for (const side of ['after', 'demo', 'before']) {
+		const file = path.join(dir, side, 'timeline.json');
+		if (existsSync(file)) {
+			const timeline = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
+			return timeline.size ?? (timeline.device === 'phone' ? 'phone' : 'laptop');
+		}
+	}
+	return 'laptop';
+}
+
 /** Every run under `dir`, the folder itself included. */
 export function findRuns(dir: string, depth = 4): FoundRun[] {
 	if (!existsSync(dir)) {
 		return [];
 	}
 	if (isRun(dir)) {
-		return [{ dir, info: readRunInfo(dir) }];
+		const info = readRunInfo(dir);
+		return [{ dir, info: { ...info, size: sizeOfFound(dir, info) } }];
 	}
 	if (depth === 0) {
 		return [];
@@ -162,7 +186,8 @@ export function findRuns(dir: string, depth = 4): FoundRun[] {
  */
 export function latestRuns(dir: string): FoundRun[] {
 	const latest = new Map<string, FoundRun>();
-	for (const run of findRuns(dir)) {
+	// A try inside a demo folder is no run of the demo; a try folder shows its own.
+	for (const run of findRuns(dir).filter(run => !run.info.try || run.dir === dir)) {
 		const key = `${run.info.part ?? ''}|${run.info.size ?? 'laptop'}`;
 		const held = latest.get(key);
 		if (!held || (run.info.at ?? '') > (held.info.at ?? '')) {

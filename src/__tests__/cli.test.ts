@@ -266,6 +266,23 @@ describe('the run helpers a project runner uses', () => {
 });
 
 describe('demo CLI, with an earlier run', () => {
+	it('refuses to record into a run folder of the older layout', async () => {
+		const dir = tempDir('demo-cli-old-');
+		const script = path.join(dir, 'demo.ts');
+		writeFileSync(
+			script,
+			"export default { title: 'T', kind: 'feature', async run(demo) { await demo.goto('/'); await demo.stop('s'); } };\n"
+		);
+		const old = path.join(dir, 'run');
+		mkdirSync(path.join(old, 'demo'), { recursive: true });
+		writeFileSync(path.join(old, 'source.json'), '{}');
+		writeFileSync(path.join(old, 'demo', 'timeline.json'), '{}');
+		await expect(main(['record', script, '--after', server.url, '--out', old])).rejects.toThrow(
+			/run folder of an older version/
+		);
+		expect(existsSync(path.join(old, 'main'))).toBe(false);
+	});
+
 	const GOOD = `export default { title: 'Good', kind: 'feature', async run(demo) { await demo.goto('/'); await demo.stop('start'); } };\n`;
 
 	/** A folder with a script and a good run of it in `<demo>/main/laptop`. */
@@ -302,6 +319,9 @@ describe('demo CLI, with an earlier run', () => {
 			['record', script, '--after', server.url, '--out', demoDir, '--sizes', ','],
 			['record', script, '--after', server.url, '--out', demoDir, '--part', '../main'],
 			['record', script, '--after', server.url, '--out', demoDir, '--device', 'phone'],
+			['record', script, '--after', server.url, '--out', demoDir, '--size', 'phone'],
+			['record', script, '--after', server.url, '--out', demoDir, '--sizes', 'toString'],
+			['shot', server.url, '--out', path.join(demoDir, 'a.png'), '--sizes', 'phone'],
 		]) {
 			const { result } = await outputOf(() => main(args));
 			expect(result === 1 || result instanceof Error, args.join(' ')).toBe(true);

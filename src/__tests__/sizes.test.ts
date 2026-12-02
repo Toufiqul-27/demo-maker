@@ -26,7 +26,7 @@ describe('sizes', () => {
 		});
 		// The folder name reads back as the same size.
 		expect(sizeOf('1080x480-touch')).toEqual(sizeOf('1080x480:touch'));
-		for (const bad of ['huge', '1080', '1080x', 'x480', '1080x480:mouse', '1x1']) {
+		for (const bad of ['huge', '1080', '1080x', 'x480', '1080x480:mouse', '1x1', 'toString']) {
 			expect(() => sizeOf(bad)).toThrow(/a size is phone, tablet, laptop, desktop or WIDTHxHEIGHT/);
 		}
 	});

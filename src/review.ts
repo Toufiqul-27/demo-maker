@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { gallery } from './gallery.ts';
@@ -121,23 +129,38 @@ export function buildShare(options: {
 	if (!runs.length) {
 		throw new Error(`${demoDir} has no good run of the chosen parts and sizes`);
 	}
-	rmSync(out, { recursive: true, force: true });
-	mkdirSync(out, { recursive: true });
-	writeFileSync(path.join(out, SHARE_MARK), '');
+	// Built beside the folder first: a failure leaves the last page as it was.
+	const stage = `${out}.new`;
+	rmSync(stage, { recursive: true, force: true });
+	mkdirSync(stage, { recursive: true });
 	const entries = runs.map(run => {
 		const part = run.info.part ?? '';
 		const size = run.info.size ?? 'laptop';
 		const page = writeShare(
 			run.dir,
-			path.join(out, part || 'main', size),
+			path.join(stage, part || 'main', size),
 			readOverrides(undefined, scriptOf(run.dir))
 		);
-		return { part, label: titleOf(run), size, src: linkFrom(out, page) };
+		return { part, label: titleOf(run), size, src: linkFrom(stage, page) };
 	});
-	const page = path.join(out, 'index.html');
 	writeFileSync(
-		page,
+		path.join(stage, 'index.html'),
 		tabsPage({ title: options.title ?? pageTitle(entries, 'Demo'), entries, isPublic: true })
 	);
-	return { page, left };
+	// Only what share wrote goes: a host's own files (CNAME, _headers) stay.
+	mkdirSync(out, { recursive: true });
+	const markFile = path.join(out, SHARE_MARK);
+	const earlier = existsSync(markFile)
+		? (readFileSync(markFile, 'utf8').split('\n').filter(Boolean) as string[])
+		: [];
+	const written = readdirSync(stage);
+	for (const name of new Set([...earlier, ...written])) {
+		rmSync(path.join(out, name), { recursive: true, force: true });
+	}
+	for (const name of written) {
+		renameSync(path.join(stage, name), path.join(out, name));
+	}
+	rmSync(stage, { recursive: true, force: true });
+	writeFileSync(markFile, `${written.join('\n')}\n`);
+	return { page: path.join(out, 'index.html'), left };
 }

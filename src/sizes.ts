@@ -20,9 +20,9 @@ const CUSTOM = /^(\d{2,5})x(\d{2,5})(?:[:-](touch))?$/;
 
 /** A size by name, or `WIDTHxHEIGHT` with `:touch` for a touch screen. */
 export function sizeOf(spec: string): Size {
-	const named = (SIZES as Record<string, Size>)[spec];
-	if (named) {
-		return named;
+	// Own keys only: `toString` is no size.
+	if (Object.hasOwn(SIZES, spec)) {
+		return (SIZES as Record<string, Size>)[spec];
 	}
 	const match = CUSTOM.exec(spec);
 	if (!match) {
