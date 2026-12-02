@@ -69,27 +69,22 @@ example) that calls the library. For each side it:
 6. Records the side (`runSide`).
 7. Stops what it started.
 
-Then it builds the report (`buildReport`) and keeps the run in the store.
+For each size it records into a run folder of its own, and keeps the run in
+the store. It makes no page: the runner's `review` command calls `buildReview`,
+and its `share` command calls `buildShare`.
 
 ```ts
 import path from 'node:path';
 
-import {
-	failuresOf,
-	loadScript,
-	readOverrides,
-	settleRun,
-	startRun,
-} from '@slickrock/demo-maker/cli';
+import { failuresOf, loadScript, settleRun, startRun } from '@slickrock/demo-maker/cli';
 import { trialMerge } from '@slickrock/demo-maker/git';
 import { runSide, warmUp } from '@slickrock/demo-maker/recorder';
-import { buildReport } from '@slickrock/demo-maker/report';
+import { buildReview } from '@slickrock/demo-maker/review';
+import { scriptSizes, sizesOf } from '@slickrock/demo-maker/sizes';
 
 const script = await loadScript(scriptFile);
 const sides = trialMerge(repo, 'main', 'HEAD'); // before: main; after: the branch merged onto main
-// Record into a new folder: the last good run stays until this one is done.
-const stage = `${runDir}.new`;
-startRun(stage, scriptFile);
+const sizes = sizesOf(sizesOption) ?? scriptSizes(script); // --sizes, else the script's own
 const plan =
 	script.kind === 'feature'
 		? [['after', sides.after]]
@@ -98,25 +93,40 @@ const plan =
 				['before2', sides.before], // a second before run: it masks live-data noise in the diffs
 				['after', sides.after],
 			];
-for (const [side, commit] of plan) {
-	const { baseUrl, storageState } = await serve(commit); // the project's own steps 1 to 5
-	await warmUp([baseUrl], storageState);
-	// The noise run repeats before: the script sees it as before.
-	const seen = side === 'before2' ? 'before' : side;
-	await runSide({ script, baseUrl, outDir: path.join(stage, side), side: seen, storageState });
-	await stopServing();
+for (const size of sizes) {
+	const runDir = path.join(demoDir, part || 'main', size.name);
+	// Record into a new folder: the last good run stays until this one is done.
+	const stage = `${runDir}.new`;
+	startRun(stage, scriptFile, {
+		part,
+		size: size.name,
+		title: script.title,
+		commits: { before: sides.before, after: sides.after },
+	});
+	for (const [side, commit] of plan) {
+		const { baseUrl, storageState } = await serve(commit); // the project's own steps 1 to 5
+		await warmUp([baseUrl], storageState);
+		// The noise run repeats before: the script sees it as before.
+		const seen = side === 'before2' ? 'before' : side;
+		await runSide({
+			script,
+			baseUrl,
+			outDir: path.join(stage, side),
+			side: seen,
+			size,
+			storageState,
+		});
+		await stopServing();
+	}
+	const failures = failuresOf(stage); // a failed side still writes a clip that plays
+	settleRun(stage, runDir, failures.length > 0); // a failure never replaces a good run
+	if (failures.length > 0) {
+		console.error(failures.join('\n'));
+		process.exitCode = 1;
+	}
 }
-await buildReport({
-	runDir: stage,
-	overrides: readOverrides(undefined, scriptFile),
-	run: { commits: { before: sides.before, after: sides.after } },
-});
-const failures = failuresOf(stage); // a failed side still writes a report that plays
-const placed = settleRun(stage, runDir, failures.length > 0); // a failure never replaces a good run
-if (failures.length > 0) {
-	console.error(failures.join('\n'));
-	process.exitCode = 1;
-}
+// The runner's own review command:
+await buildReview({ demoDir });
 ```
 
 - `trialMerge` makes the after commit: the branch merged onto the main tip,
@@ -126,12 +136,12 @@ if (failures.length > 0) {
   the script's own. Hide what is no part of the demo (a session banner, a
   cookie notice). Mask what changes on every run (a map, a clock), so the
   diffs do not count it.
-- `runSide` takes `device` (`'phone'`) to record on a phone screen with no
-  change to the script.
+- `runSide` takes `size` (a `Size`, or a name such as `phone` or `1080x480`)
+  to record on that screen with no change to the script.
 - `snapshot` saves a screenshot and returns the ARIA snapshot of a page. Give
   the runner a command that calls it: a script writer takes roles and names
   from it.
-- A runner that keeps the app up between commands (an "explore" command, and a
+- A runner that keeps the app up between commands (a "serve" command, and a
   "try" command that records one side against it) makes the loop fast. A
   script takes seconds to try and minutes to record.
 
@@ -163,8 +173,8 @@ cannot know:
   project's skill installer).
 - **When.** Which changes get a demo, and which kind: a new feature gets one
   clip, a change to how people do an action gets before and after, a change
-  with no visible effect gets none. Who reads the internal report and who
-  gets `report/share/`.
+  with no visible effect gets none. Which sizes each gets. Who reads the
+  review page and who gets the share folder.
 - **The loop.** The exact commands of the runner: serve, look (screenshot and
   ARIA snapshot), try, record. Which take minutes and run in the background.
   Where the report and the store are.
@@ -186,7 +196,7 @@ about scripts, captions and stops, and does not repeat it.
    sides. The change must show every stop as unchanged. A stop that changes
    with no change to the code is noise: hide it, mask it, or make the data
    steady.
-3. Open `report/index.html` and `report/share/index.html`, and play both to
-   the end.
+3. Run `review` and `share` on it. Open `review.html` and the share page,
+   and play both to the end.
 4. Give the project skill to an agent that has not seen the setup. If it
    records a demo with only the skill, the setup is done.

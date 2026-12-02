@@ -5,7 +5,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 
 import { runSide } from '../recorder.ts';
-import { buildReport, type ReportData, stopOrder } from '../report.ts';
+import { buildReport, type ReportData, stopOrder, writeShare } from '../report.ts';
 import type { DemoScript } from '../script.ts';
 import { stopsOf, type Timeline } from '../timeline.ts';
 import { startServer } from './fixtures/server.ts';
@@ -31,6 +31,8 @@ const script: DemoScript = {
 	},
 };
 
+const overrides = { saved: { caption: 'Override caption', reason: 'The label is longer' } };
+
 let runDir: string;
 let report: string;
 let browser: Browser;
@@ -53,10 +55,7 @@ beforeAll(async () => {
 		});
 		await server.close();
 	}
-	report = await buildReport({
-		runDir,
-		overrides: { saved: { caption: 'Override caption', reason: 'The label is longer' } },
-	});
+	report = await buildReport({ runDir, overrides });
 	browser = await chromium.launch();
 }, 240_000);
 
@@ -340,7 +339,8 @@ describe('player', () => {
 	}, 60_000);
 
 	it('writes a share page with the clips and captions only', async () => {
-		const share = path.join(runDir, 'report', 'share');
+		const share = path.join(tempDir('demo-report-share-'), 'share');
+		writeShare(runDir, share, overrides);
 		const html = readFileSync(path.join(share, 'index.html'), 'utf8');
 		expect(existsSync(path.join(share, 'before.mp4'))).toBe(true);
 		expect(existsSync(path.join(share, 'after.mp4'))).toBe(true);
@@ -634,12 +634,13 @@ describe('player', () => {
 		);
 		writeFileSync(file, JSON.stringify(many));
 		const report = await buildReport({ runDir: copy });
+		const shared = writeShare(copy, path.join(copy, 'share'));
 		const context = await browser.newContext({
 			viewport: { width: 320, height: 640 },
 			hasTouch: true,
 			isMobile: true,
 		});
-		for (const url of [report, path.join(copy, 'report', 'share', 'index.html')]) {
+		for (const url of [report, shared]) {
 			const page = await context.newPage();
 			await page.goto(`file://${url}#step-16`);
 			await expect
@@ -656,7 +657,7 @@ describe('player', () => {
 			await page.close();
 		}
 		const share = await context.newPage();
-		await share.goto(`file://${path.join(copy, 'report', 'share', 'index.html')}`);
+		await share.goto(`file://${shared}`);
 		const names = await share
 			.locator('.segment')
 			.evaluateAll(buttons =>

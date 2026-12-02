@@ -96,14 +96,15 @@ try {
 	const port = typeof address === 'object' && address ? address.port : 0;
 	await runAsync(
 		path.join(consumer, 'node_modules/.bin/demo-maker'),
-		['record', 'demo.ts', '--after', `http://127.0.0.1:${port}`, '--out', 'run'],
+		['record', 'demo.ts', '--after', `http://127.0.0.1:${port}`, '--out', 'demo'],
 		consumer
 	);
 
-	// A failed side still writes a report that plays: check the run itself.
-	const side = readdirSync(path.join(consumer, 'run')).find(name => {
+	// A failed side still writes a clip that plays: check the run itself.
+	const runDir = path.join(consumer, 'demo', 'main', 'laptop');
+	const side = readdirSync(runDir).find(name => {
 		try {
-			readFileSync(path.join(consumer, 'run', name, 'timeline.json'));
+			readFileSync(path.join(runDir, name, 'timeline.json'));
 			return true;
 		} catch {
 			return false;
@@ -112,9 +113,7 @@ try {
 	if (!side) {
 		throw new Error('the run wrote no timeline.json');
 	}
-	const timeline = JSON.parse(
-		readFileSync(path.join(consumer, 'run', side, 'timeline.json'), 'utf8')
-	);
+	const timeline = JSON.parse(readFileSync(path.join(runDir, side, 'timeline.json'), 'utf8'));
 	const failed = timeline.events.find(event => event.type === 'fail');
 	if (failed) {
 		throw new Error(`the run failed: ${failed.message}`);
@@ -124,9 +123,20 @@ try {
 		throw new Error(`the run recorded the stops [${stops.join(', ')}], not [start, saved]`);
 	}
 
-	const share = path.join(consumer, 'run/report/share/index.html');
+	// The pages come from their own commands: the review for the team, the share page for the public.
+	const bin = path.join(consumer, 'node_modules/.bin/demo-maker');
+	run(bin, ['review', 'demo'], consumer);
+	if (
+		!readFileSync(path.join(consumer, 'demo', 'review.html'), 'utf8').includes(
+			'main/laptop/report/index.html'
+		)
+	) {
+		throw new Error('the review page does not show the run');
+	}
+	run(bin, ['share', 'demo', '--out', 'public'], consumer);
+	const share = path.join(consumer, 'public/main/laptop/index.html');
 	run('node', ['play.mjs', share], consumer);
-	say('the share page played to the end with no errors');
+	say('the review page shows the run, and the share page played to the end with no errors');
 } finally {
 	server.close();
 	if (keep) {

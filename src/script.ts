@@ -1,6 +1,7 @@
 import type { Locator, Page } from 'playwright';
 
 import type { Pace, PaceName } from './pace.ts';
+import type { Size } from './sizes.ts';
 
 export interface ActionOptions {
 	/** The pace of this action only. */
@@ -49,7 +50,9 @@ export interface Demo {
 	readonly side: string;
 	/** The base URL of this run, for an app on another host. */
 	readonly baseUrl: string;
-	/** The screen of this run, for a step that a phone does another way. */
+	/** The size of this run, for a step that a touch screen or a small one does another way. */
+	readonly size: Size;
+	/** `phone` on a touch size, `desktop` on the others. Older scripts read this; `size` says more. */
 	readonly device: Device;
 	/** Goes to a path relative to the base URL. The time the page loads is idle. */
 	goto(path: string, options?: ActionOptions): Promise<void>;
@@ -79,10 +82,14 @@ export interface DemoScript {
 	 */
 	kind?: 'change' | 'feature';
 	/**
-	 * `phone`: a 390 by 844 touch screen, which gets the phone layout of the
-	 * app. A run can ask for the phone with no change to the script.
+	 * The sizes to record when the command names none: `phone`, `tablet`,
+	 * `laptop`, `desktop`, or `WIDTHxHEIGHT` (`:touch` for a touch screen). The
+	 * default is a laptop.
 	 */
+	sizes?: string[];
+	/** Older scripts: `phone` means `sizes: ['phone']`. */
 	device?: Device;
+	/** Older scripts: a size of this width and height. */
 	viewport?: { width: number; height: number };
 	pace?: PaceName;
 	/** The default hold of a stop, in milliseconds. */

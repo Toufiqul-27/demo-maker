@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { diffStills, diffText, type TextDiff } from './diff.ts';
 import { readRgba, writeWebp } from './media.ts';
+import { readRunInfo, type RunInfo, writeRunInfo } from './run.ts';
 import { type FailEvent, type StopEvent, stopsOf, type Timeline } from './timeline.ts';
 
 /** Changes to stops after a run, keyed by stop name. No new recording is needed. */
@@ -51,11 +52,7 @@ export interface Verdict {
 	unreached: number;
 }
 
-export interface RunInfo {
-	/** Commit shas the run used, for the stale check. */
-	commits?: Record<string, string>;
-	label?: string;
-}
+export type { RunInfo } from './run.ts';
 
 export interface ReportData {
 	title: string;
@@ -132,36 +129,42 @@ export interface BuildOptions {
 }
 
 /**
- * Writes `<runDir>/report/index.html`. With `before` and `after` sides it is a
- * comparison; with one side it is a single clip.
+ * The sides a run shows: before and after of a change, or the one clip of a
+ * feature.
  */
-export async function buildReport(options: BuildOptions): Promise<string> {
-	const { runDir, overrides = {} } = options;
-	// A rebuilt report keeps the commits and label of the run that made it.
+function sideNamesOf(runDir: string): { names: string[]; compare: boolean } {
 	const before = readTimeline(path.join(runDir, 'before'));
 	const before2 = readTimeline(path.join(runDir, 'before2'));
 	const after = readTimeline(path.join(runDir, 'after'));
-	const compare = Boolean(before && after);
-
-	let sideNames: string[];
-	if (compare) {
-		sideNames = ['before', 'after'];
-	} else if (before || before2) {
+	if (before && after) {
+		return { names: ['before', 'after'], compare: true };
+	}
+	if (before || before2) {
 		// Not a single clip of before: the after side of a comparison is missing.
 		throw new Error(`${runDir} has a before side and no after/timeline.json: record after again`);
-	} else {
-		const only = ['after', 'demo'].find(name => readTimeline(path.join(runDir, name)));
-		if (!only) {
-			throw new Error(`${runDir} is not a run: it has no side with a timeline.json`);
-		}
-		sideNames = [only];
 	}
+	const only = ['after', 'demo'].find(name => readTimeline(path.join(runDir, name)));
+	if (!only) {
+		throw new Error(`${runDir} is not a run: it has no side with a timeline.json`);
+	}
+	return { names: [only], compare: false };
+}
 
-	const runFile = path.join(runDir, 'run.json');
-	const run: RunInfo =
-		options.run ??
-		(existsSync(runFile) ? (JSON.parse(readFileSync(runFile, 'utf8')) as RunInfo) : {});
-	writeFileSync(runFile, JSON.stringify(run));
+/**
+ * Writes `<runDir>/report/index.html`, the internal report of one run: with
+ * `before` and `after` sides a comparison, with one side a single clip. A
+ * review builds it; the page for the public comes from `writeShare`.
+ */
+export async function buildReport(options: BuildOptions): Promise<string> {
+	const { runDir, overrides = {} } = options;
+	const before2 = readTimeline(path.join(runDir, 'before2'));
+	const { names: sideNames, compare } = sideNamesOf(runDir);
+
+	// A rebuilt report keeps the commits and label of the run that made it.
+	if (options.run) {
+		writeRunInfo(runDir, options.run);
+	}
+	const run: RunInfo = readRunInfo(runDir);
 	const reportDir = path.join(runDir, 'report');
 	// A diff image of an older build would stay beside the new ones.
 	rmSync(path.join(reportDir, 'diff'), { recursive: true, force: true });
@@ -251,16 +254,42 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 	};
 	const file = path.join(reportDir, 'index.html');
 	writeFileSync(file, reportHtml(data));
-	writeShare(runDir, path.join(reportDir, 'share'), data);
 	return file;
 }
 
 /**
- * Writes the page for people outside the team: a folder with the clips and a
- * page that plays them with their captions. The stills, diffs, ARIA snapshots,
- * verdict, reasons, commits and errors stay out, and so do stop names.
+ * Writes the page of one run for people outside the team: a folder with the
+ * clips and a page that plays them with their captions. The stills, diffs,
+ * ARIA snapshots, verdict, reasons, commits and errors stay out, and so do
+ * stop names. Returns its page.
  */
-function writeShare(runDir: string, shareDir: string, data: ReportData) {
+export function writeShare(
+	runDir: string,
+	shareDir: string,
+	overrides: StopOverrides = {}
+): string {
+	const { names, compare } = sideNamesOf(runDir);
+	const timelines = names.map(name => ({
+		name,
+		timeline: applyOverrides(readTimeline(path.join(runDir, name))!, overrides),
+	}));
+	const stopsBy = timelines.map(
+		({ timeline }) => new Map(stopsOf(timeline).map(stop => [stop.name, stop]))
+	);
+	const order = compare
+		? stopOrder([...stopsBy[0].keys()], [...stopsBy[1].keys()])
+		: [...stopsBy[0].keys()];
+	const data = {
+		title: timelines.at(-1)!.timeline.title,
+		compare,
+		realTime: timelines.some(({ timeline }) => timeline.realTime),
+		sides: timelines,
+		rows: order.map(name => ({
+			name,
+			caption: stopsBy.map(stops => stops.get(name)?.caption).findLast(Boolean),
+		})),
+		createdAt: new Date().toISOString(),
+	};
 	rmSync(shareDir, { recursive: true, force: true });
 	mkdirSync(shareDir, { recursive: true });
 	const alias = new Map(data.rows.map((row, i) => [row.name, `s${i + 1}`]));
@@ -304,7 +333,9 @@ function writeShare(runDir: string, shareDir: string, data: ReportData) {
 		createdAt: data.createdAt,
 		share: true,
 	};
-	writeFileSync(path.join(shareDir, 'index.html'), reportHtml(share));
+	const page = path.join(shareDir, 'index.html');
+	writeFileSync(page, reportHtml(share));
+	return page;
 }
 
 const playerDir = path.join(import.meta.dirname, 'player');

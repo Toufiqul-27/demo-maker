@@ -26,20 +26,29 @@ Pick the kind first:
 - **Change** (the default): an action that people already do, done in a new
   way. It records the action before and after, and diffs each stop.
 
-A script records on a 1280 by 800 desktop. `device: 'phone'` in the script, or
-`--device phone` for one run, records on a 390 by 844 touch screen, which gets
-the app's phone layout. `demo.device` tells the script which, for a step that a
-phone does another way (a menu in place of a sidebar). The player draws a
-finger dot in place of the pointer.
+Pick the sizes: `phone` (390 by 844, touch), `tablet` (820 by 1180, touch),
+`laptop` (1280 by 800, the default), `desktop` (1920 by 1080), or any
+`WIDTHxHEIGHT` (`:touch` for a touch screen). `sizes` in the script, or
+`--sizes` for one record, records each as a run of its own. A touch size gets
+the app's touch layout, and the player draws a finger dot in place of the
+pointer. `demo.size` tells the script which (`demo.size.touch`,
+`demo.size.name`), for a step that a small or touch screen does another way (a
+menu in place of a sidebar).
 
-Two audiences read the result:
+A feature shown in several parts (add an item, remove it, a warning) is one
+demo: a script for each part, recorded with `--part <name>` into the same
+`--out`. One review shows every part.
 
-- **External** (customers, release notes): the clips with their captions. Each
-  report writes them to `report/share/`, a folder with the clips and a page
-  that plays them, and nothing internal: no stills, diffs, verdict, reasons,
-  commits or stop names. Send or host that folder.
-- **Internal** (the team, review): `report/index.html` adds a still, a pixel
-  diff and an ARIA diff for each stop, and a verdict.
+Two audiences read the result, from two commands:
+
+- **Internal** (the team, review): `demo-maker review <demo>` writes
+  `review.html`, a tab for each part and size, each with the clips, a still, a
+  pixel diff and an ARIA diff for each stop, and a verdict. `--gallery
+  <before>:<after>` adds screenshots that no script took.
+- **External** (customers, release notes): `demo-maker share <demo> --out
+  <dir>` writes a folder with the clips and a page that plays them, and nothing
+  internal: no stills, diffs, verdict, reasons, commits or stop names. Send or
+  host that folder.
 
 Write every caption for the external reader.
 
@@ -56,7 +65,7 @@ import type { DemoScript } from '@slickrock/demo-maker/script';
 export default {
 	title: 'Archive a project',
 	kind: 'change', // or 'feature': one clip, no before
-	viewport: { width: 1280, height: 800 },
+	sizes: ['laptop', 'phone'],
 	pace: 'normal', // 'calm' | 'normal' | 'brisk'
 	wait: 2000, // default hold of a stop, in ms
 	async run(demo) {
@@ -159,27 +168,29 @@ takes `hide` and `mask` (CSS selectors for every page), and `realTime`.
 ## Run it
 
 ```bash
-demo-maker record demo.ts --after <url> --out runs/new                  # kind: 'feature'
-demo-maker record demo.ts --before <url> --after <url> --out runs/two  # kind: 'change'
-demo-maker run demo.ts --base <url> --out runs/one   # one clip of any script, for a quick look
-demo-maker report runs/two     # rebuild after editing stops.json next to the script
+demo-maker try demo.ts --base <url> --out tries/one --size phone        # one side, for a quick look
+demo-maker record demo.ts --after <url> --out demos/x                   # kind: 'feature'
+demo-maker record demo.ts --before <url> --after <url> --out demos/x   # kind: 'change'
+demo-maker record edit.ts --before <url> --after <url> --out demos/x --part edit
+demo-maker review demos/x                                               # the page for the team
+demo-maker share demos/x --out public/x                                 # the page for the public
 ```
 
-`--storage-state <file>` signs the browser in. A `stops.json` next to the script
-changes a stop's `wait`, `pause`, `caption` or `reason` with no new recording.
-For a change, `record` records `before`, `before2` (a second before run that
+`record` makes no page: run `review` after it. `--storage-state <file>` signs
+the browser in. A `stops.json` next to the script changes a stop's `wait`,
+`pause`, `caption` or `reason` with no new recording: the next `review` shows
+it. For a change, `record` records `before`, `before2` (a second before run that
 masks live-data noise in the diffs; `--no-noise-run` skips it) and `after`.
-`compare` is another name for `record`. `--device phone` records on a phone
-screen with touch, as a run of its own.
+`--sizes laptop,phone` records each size as a run of its own.
 
 The clips are AV1 by default: the smallest files. Safari plays AV1 only on
 Apple devices with AV1 hardware, so for clips that go to a wide public
 audience, record with `--codec h264` (larger files that every browser plays).
 Follow the project's choice when it has one.
 
-A run records into `<out>.new`, and replaces `<out>` only when it is done. A
-failed run goes to `<out>.failed` and the command exits with 1, so `<out>`
-keeps the last good report. `--out` must be empty, new, or an earlier run.
+A run records into `<run>.new`, and replaces `<run>` only when it is done. A
+failed run goes to `<run>.failed` and the command exits with 1, so `<run>`
+keeps the last good run. `share` leaves a failed run out.
 
 ## Read the report
 

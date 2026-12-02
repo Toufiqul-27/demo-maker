@@ -8,16 +8,15 @@ import { type Codec, encodeFrames, type Frame, writeWebp } from './media.ts';
 import { cursorPath, type Pace, paceOf, type Point, STEP_MS } from './pace.ts';
 import {
 	type ActionOptions,
-	DEFAULT_VIEWPORT,
 	type DragOptions,
 	DEFAULT_WAIT,
 	type Demo,
 	type DemoScript,
 	type Device,
-	PHONE_VIEWPORT,
 	type StopOptions,
 	type TypeOptions,
 } from './script.ts';
+import { scriptSizes, type Size, SIZES, sizeOf } from './sizes.ts';
 import type { Box, SayEvent, Timeline, TimelineEvent } from './timeline.ts';
 
 export interface RunOptions {
@@ -35,9 +34,40 @@ export interface RunOptions {
 	hide?: string[];
 	/** CSS selectors to paint over in every still, added to the script's own. */
 	mask?: string[];
-	/** The screen, in place of the script's own. */
+	/** The size to record on: a `Size`, or a name such as `phone` or `1080x480`. The default is the script's first size. */
+	size?: Size | string;
+	/** Older callers: `phone` or `desktop`, in place of `size`. */
 	device?: Device;
 }
+
+/**
+ * The size a run records on: the one asked for, else the script's first. An
+ * older `device` of `desktop` takes the script's first size that is no touch
+ * screen.
+ */
+export function sizeOfRun(
+	script: DemoScript,
+	options: { size?: Size | string; device?: Device }
+): Size {
+	if (options.size !== undefined) {
+		return typeof options.size === 'string' ? sizeOf(options.size) : options.size;
+	}
+	const sizes = scriptSizes(script);
+	if (options.device === 'phone') {
+		return SIZES.phone;
+	}
+	if (options.device === 'desktop') {
+		return sizes.find(size => !size.touch) ?? SIZES.laptop;
+	}
+	return sizes[0];
+}
+
+/** The browser context of a size: the app keys its touch layout off these, as on a real device. */
+const contextOf = (size: Size) => ({
+	viewport: { width: size.width, height: size.height },
+	isMobile: size.touch,
+	hasTouch: size.touch,
+});
 
 /** Wall-clock milliseconds: the clock of the screencast frame timestamps. */
 const now = () => Date.now();
@@ -107,16 +137,23 @@ export async function snapshot(options: {
 	out: string;
 	storageState?: string;
 	hide?: string[];
-	viewport?: { width: number; height: number };
+	/** A `Size` or a size name; the default is a laptop. */
+	size?: Size | string;
+	/** Older callers: `phone` in place of `size`. */
 	device?: Device;
 }): Promise<string> {
-	const phone = options.device === 'phone';
+	const size =
+		options.size === undefined
+			? options.device === 'phone'
+				? SIZES.phone
+				: SIZES.laptop
+			: typeof options.size === 'string'
+				? sizeOf(options.size)
+				: options.size;
 	const browser = await chromium.launch();
 	try {
 		const context = await browser.newContext({
-			viewport: phone ? PHONE_VIEWPORT : (options.viewport ?? DEFAULT_VIEWPORT),
-			isMobile: phone,
-			hasTouch: phone,
+			...contextOf(size),
 			storageState: options.storageState,
 		});
 		const page = await context.newPage();
@@ -138,9 +175,9 @@ export async function snapshot(options: {
 export async function runSide(options: RunOptions): Promise<Timeline> {
 	const { script, baseUrl, outDir, side, storageState, headed = false, codec = 'av1' } = options;
 	const settleTimeout = options.settleTimeout ?? 15_000;
-	const device = options.device ?? script.device ?? 'desktop';
-	const phone = device === 'phone';
-	const viewport = phone ? PHONE_VIEWPORT : (script.viewport ?? DEFAULT_VIEWPORT);
+	const size = sizeOfRun(script, options);
+	const device: Device = size.touch ? 'phone' : 'desktop';
+	const { viewport } = contextOf(size);
 	const scriptPace = paceOf(script.pace);
 	const defaultWait = script.wait ?? DEFAULT_WAIT;
 
@@ -159,13 +196,10 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 
 	async function recordWith(browser: Browser): Promise<Timeline> {
 		const context = await browser.newContext({
-			viewport,
+			...contextOf(size),
 			baseURL: baseUrl,
 			storageState,
 			deviceScaleFactor: 1,
-			// The app's touch layout keys off these, as on a real phone.
-			isMobile: phone,
-			hasTouch: phone,
 			reducedMotion: 'no-preference',
 		});
 		const hidden = [...(script.hide ?? []), ...(options.hide ?? [])];
@@ -461,6 +495,7 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			page,
 			side,
 			baseUrl,
+			size,
 			device,
 			async goto(url, options) {
 				// Not begin(): the clip starts once the first page has settled.
@@ -654,6 +689,7 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 			baseUrl,
 			viewport,
 			device,
+			size: size.name,
 			realTime: script.realTime ?? false,
 			start,
 			duration,

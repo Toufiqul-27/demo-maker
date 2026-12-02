@@ -18,9 +18,10 @@ same script, compared in one report.
   ARIA snapshot diff. A verdict counts unchanged, explained and unexplained
   stops.
 
-Each report has two pages. `report/index.html` is for the team, with the diffs.
-`report/share/` is a folder to send outside: the clips, their captions and
-nothing internal.
+Recording and the pages are separate steps. `record` keeps the clips, stills
+and timelines. `review` makes the page for the team: every part and size of a
+feature on one page, with the diffs. `share` makes the page for the public:
+the clips, their captions and nothing internal.
 
 ## Install
 
@@ -49,7 +50,8 @@ import type { DemoScript } from '@slickrock/demo-maker/script';
 
 export default {
 	title: 'Task priority',
-	viewport: { width: 1280, height: 800 },
+	sizes: ['laptop', 'phone'], // the default when the command names none
+
 	pace: 'normal', // or 'calm', 'brisk'
 	wait: 2000, // the default hold of a stop
 	async run(demo) {
@@ -71,7 +73,9 @@ default, `kind: 'change'`, records before and after. Paths resolve against the
 base URL as a link does: `/tasks` goes from the host root, `tasks` from the
 base URL's folder. The first `demo.goto` opens the clip, so a caption on it
 does not show. `demo.page` is the Playwright page, for
-steps the API does not cover. `demo.side` names the side that runs, for a
+steps the API does not cover. `demo.size` is the size of the run
+(`demo.size.touch`, `demo.size.name`), for a step that a touch screen does
+another way. `demo.side` names the side that runs, for a
 script that must differ between before and after (the noise run is `before`). Stop names are kebab-case
 and unique. The script runs as TypeScript with Node's type stripping, so it
 keeps to erasable syntax: `import type` and type annotations, no `enum`.
@@ -86,42 +90,58 @@ recording:
 ## Commands
 
 ```bash
-npx demo-maker record demo.ts --after http://localhost:3001 --out runs/new
-npx demo-maker record demo.ts --before http://localhost:3000 --after http://localhost:3001 --out runs/two
-npx demo-maker run demo.ts --base http://localhost:3000 --out runs/one
-npx demo-maker report runs/two
+# Record: data only, no pages.
+npx demo-maker record demo.ts --after http://localhost:3001 --out demos/tasks
+npx demo-maker record demo.ts --before http://localhost:3000 --after http://localhost:3001 \
+  --out demos/tasks --sizes laptop,phone
+npx demo-maker record edit.ts --before … --after … --out demos/tasks --part edit
+npx demo-maker try demo.ts --base http://localhost:3001 --out tries/one --size phone
+npx demo-maker shot http://localhost:3001/tasks --out tasks.png --size tablet
+
+# Pages.
+npx demo-maker review demos/tasks --gallery shots/before:shots/after
+npx demo-maker gallery shots/before shots/after --out shots/gallery
+npx demo-maker share demos/tasks --out public/tasks --sizes laptop
 ```
 
-`record` follows the script's kind: one clip from `--after` for a feature, or
-`before`, `before2` (the noise run; `--no-noise-run` skips it) and `after` for
-a change. `compare` is another name for it. `run` records one clip of any
-script; `--side` sets what the script sees as `demo.side` (default `demo`). Each writes
-`<out>/report/index.html`. Open it from disk.
+| Command   | What it makes                                                                                                                                                                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `record`  | A change: before, `before2` (the noise run; `--no-noise-run` skips it) and after. A feature: one clip of `--after`. One run for each size, in `<out>/<part or main>/<size>/`. No page.                                                                                            |
+| `try`     | One side against a running app, a quick check of a script; `--side` sets what the script sees as `demo.side` (default `demo`).                                                                                                                                                    |
+| `shot`    | A screenshot and the ARIA snapshot of one page, for writing a script.                                                                                                                                                                                                             |
+| `review`  | **For the team.** `<demo>/review.html`: a tab for each part and size, each the full report of its newest run (clips in step, stills, pixel and ARIA diffs, verdict), and a tab for each `--gallery`. It builds the reports again, so an edited `stops.json` shows.                |
+| `gallery` | **For the team.** Screenshots of two folders paired by file name: before, after and the comparison, the changed pixels in red, changes first.                                                                                                                                     |
+| `share`   | **For the public.** A folder to host: the clips, captions and step numbers of the newest good run of each chosen part (`--parts`, `main` for the main script) and size (`--sizes`). No stills, diffs, verdict, reasons, commits or internal names; a run that failed is left out. |
 
-| Option                    | What it does                                         |
-| ------------------------- | ---------------------------------------------------- |
-| `--storage-state <file>`  | Signs the browser in with a Playwright storage state |
-| `--stops <file>`          | A `stops.json` other than the one next to the script |
-| `--codec av1\|h264`       | The clip codec (default `av1`)                       |
-| `--device desktop\|phone` | The screen, in place of the script's own             |
-| `--headed`                | Shows the browser                                    |
+| Option                        | What it does                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--sizes <s,s>`, `--size <s>` | `phone`, `tablet`, `laptop`, `desktop`, or `WIDTHxHEIGHT` (`1080x480:touch` for a touch screen). With none, the script's `sizes`, else a laptop. |
+| `--part <name>`               | One part of a feature shown in several parts. Each part's runs sit beside the others', and one review shows them all.                            |
+| `--storage-state <file>`      | Signs the browser in with a Playwright storage state                                                                                             |
+| `--codec av1\|h264`           | The clip codec (default `av1`)                                                                                                                   |
+| `--title <title>`             | The page title of `review`, `gallery` and `share`                                                                                                |
+| `--headed`                    | Shows the browser                                                                                                                                |
 
-The run records into `<out>.new` and takes the place of `<out>` when it is
-done. `--out` must be empty, new, or an earlier run. When a side fails, the
-command prints the error in full, with the locator it waited for, and exits
-with 1. A failed run does not replace a good one: it goes to `<out>.failed`,
-and `<out>` keeps the last good report.
+| Size      | Screen                                                                   |
+| --------- | ------------------------------------------------------------------------ |
+| `phone`   | 390 × 844, touch: the app's phone layout, and a finger dot in the player |
+| `tablet`  | 820 × 1180, touch                                                        |
+| `laptop`  | 1280 × 800                                                               |
+| `desktop` | 1920 × 1080                                                              |
+
+A run records into `<run>.new` and takes the place of `<run>` when it is
+done. A run folder must be empty, new, or an earlier run. When a side fails,
+the command prints the error in full, with the locator it waited for, and
+exits with 1. A failed run does not replace a good one: it goes to
+`<run>.failed`, and `<run>` keeps the last good run.
 
 Space plays, pauses and continues; the arrow keys step through the stops; `<`
 and `>` change the speed (0.5× to 2×); `f` goes full screen. "Real time" plays
 the load time. At the end the play button turns into Replay. The address ends
 in `#step-3` at step 3: send it to open the clip at that step. The page fits a
 phone, a tablet and a wide screen, and a touch screen gets bigger controls. The end
-waits for the viewer, so a pause on the last stop does nothing.
-
-`--device phone`, or `device: 'phone'` in the script, records on a 390 by 844
-touch screen with the app's phone layout. The player draws a finger dot for
-it.
+waits for the viewer, so a pause on the last stop does nothing. On a review or
+share page, `#<part>/<size>` opens that tab.
 
 ## Store
 

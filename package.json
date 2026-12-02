@@ -72,6 +72,26 @@
 			"types": "./dist/cli.d.ts",
 			"default": "./dist/cli.js"
 		},
+		"./sizes": {
+			"types": "./dist/sizes.d.ts",
+			"default": "./dist/sizes.js"
+		},
+		"./run": {
+			"types": "./dist/run.d.ts",
+			"default": "./dist/run.js"
+		},
+		"./review": {
+			"types": "./dist/review.d.ts",
+			"default": "./dist/review.js"
+		},
+		"./gallery": {
+			"types": "./dist/gallery.d.ts",
+			"default": "./dist/gallery.js"
+		},
+		"./pages": {
+			"types": "./dist/pages.d.ts",
+			"default": "./dist/pages.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"publishConfig": {
