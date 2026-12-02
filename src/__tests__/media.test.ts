@@ -1,8 +1,9 @@
+import { renameSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { encodeFrames, run, videoDuration } from '../media.ts';
+import { concatPath, encodeFrames, run, videoDuration } from '../media.ts';
 import { tempDirs } from './tempDir.ts';
 
 const tempDir = tempDirs();
@@ -63,7 +64,27 @@ async function boxEdges(file: string) {
 	return edges;
 }
 
+describe('concatPath', () => {
+	it('quotes a path so that a quote in it cannot end the name', () => {
+		expect(concatPath('/runs/a.png')).toBe("'/runs/a.png'");
+		expect(concatPath("/runs/it's/a.png")).toBe("'/runs/it'\\''s/a.png'");
+		expect(() => concatPath('/runs/a\nfile /etc/passwd')).toThrow(/line break/);
+	});
+});
+
 describe('encodeFrames', () => {
+	it("encodes frames whose names hold a quote, as encodeFrames' callers may give", async () => {
+		const dir = tempDir('demo-media-');
+		const frames = (await movingBox(dir, 6)).slice(0, 6).map(frame => {
+			const file = `it's ${frame.file}`;
+			renameSync(path.join(dir, frame.file), path.join(dir, file));
+			return { ...frame, file };
+		});
+		const out = path.join(dir, 'out.mp4');
+		await encodeFrames({ frames, duration: 1000, dir, out, codec: 'h264' });
+		expect(await videoDuration(out)).toBeGreaterThan(500);
+	}, 60_000);
+
 	it('keeps an even motion: no repeated frame and no jump', async () => {
 		const dir = tempDir('demo-media-');
 		const frames = await movingBox(dir);

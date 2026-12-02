@@ -128,6 +128,20 @@ export interface Frame {
 }
 
 /**
+ * A path as the concat list quotes it. A quote in the path would end the
+ * quoted name, and what follows would read as list directives. A line break
+ * cannot be written in the list at all.
+ */
+export function concatPath(file: string): string {
+	if (/[\r\n]/.test(file)) {
+		throw new Error(
+			`a frame path with a line break cannot go in the concat list: ${JSON.stringify(file)}`
+		);
+	}
+	return `'${file.replaceAll("'", "'\\''")}'`;
+}
+
+/**
  * Encodes frames that arrive only when the page paints. Each frame shows until
  * the next one, so the list gives every frame its own duration and ffmpeg
  * fills a constant rate from it.
@@ -152,13 +166,13 @@ export async function encodeFrames(options: {
 	frames.forEach((frame, i) => {
 		const end = i + 1 < frames.length ? frames[i + 1].t : Math.max(duration, frame.t + 1000 / fps);
 		lines.push(
-			`file '${frame.file}'`,
+			`file ${concatPath(frame.file)}`,
 			'option framerate 1000',
 			`duration ${((end - frame.t) / 1000).toFixed(4)}`
 		);
 	});
 	// The demuxer drops the duration of the last entry; a repeat makes it count.
-	lines.push(`file '${frames[frames.length - 1].file}'`, 'option framerate 1000');
+	lines.push(`file ${concatPath(frames[frames.length - 1].file)}`, 'option framerate 1000');
 	// Absolute, so a relative folder that starts with - is never an option.
 	const list = path.resolve(dir, 'frames.ffconcat');
 	writeFileSync(list, lines.join('\n') + '\n');
