@@ -1,5 +1,11 @@
 # Contributing
 
+## Report a bug
+
+Open an issue at <https://github.com/nascosto/demo-maker/issues>. Give the
+version, the steps that show the problem, what you expected and what you got.
+A security problem goes to [SECURITY.md](SECURITY.md) instead.
+
 ## Set up
 
 You need Node 26 or later, pnpm (Corepack gives the version that
@@ -22,6 +28,10 @@ pnpm check   # format, lint, types, skills, tests and the package that npm gets
 Each step also runs alone: `pnpm fmt`, `pnpm lint`, `pnpm typecheck`,
 `pnpm skills:check`, `pnpm test`, `pnpm pack:check`. The tests record real
 clips with Chromium and ffmpeg, so they take about a minute.
+
+A change that adds a behavior adds a test that shows it. A fix adds a test
+that fails without the fix. CI runs the checks and the tests on each pull
+request, and a pull request merges only when they pass.
 
 `pnpm smoke` installs the packed tarball with npm in a temporary folder,
 records a clip with the `demo-maker` command, and plays the share page to the
@@ -46,14 +56,19 @@ only: a project's own commands, data and traps belong in that project's skill
 
 ## Releasing
 
+Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0, a
+minor version can change the API. Each release has notes, made from its
+merged pull requests; a release that fixes a vulnerability names it there.
+
 `.github/workflows/release.yml` publishes to npm with npm trusted publishing
 (no token) and provenance.
 
 1. Set `version` in `package.json`, and merge that to `main`.
 2. Approve the run in the `npm` environment. When npm does not have the
    version yet, the workflow publishes it, and then makes the GitHub release
-   `v<version>` with notes from the merged pull requests. A push that does not
-   change the version publishes nothing.
+   `v<version>` with notes from the merged pull requests, and attaches the
+   tarball and its signed provenance (`release-assets.yml`). A push that does
+   not change the version publishes nothing.
 
 ### One-time setup
 

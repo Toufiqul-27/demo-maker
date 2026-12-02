@@ -1,7 +1,8 @@
 name: Release
 
 # A push to main with a version that npm does not have publishes that version
-# to npm, then makes the GitHub release v<version>. npm trusts this workflow by
+# to npm, then makes the GitHub release v<version> and attaches the tarball and
+# its signed provenance (release-assets.yml). npm trusts this workflow by
 # its file name and environment, with no token: see "Releasing" in
 # CONTRIBUTING.md.
 on:
@@ -138,3 +139,12 @@ jobs:
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
+
+  assets:
+    name: Attach the release assets
+    needs: [check, release]
+    permissions:
+      contents: write # upload the release assets
+    uses: $/.github/workflows/release-assets.yml
+    with:
+      version: ${{ needs.check.outputs.version }}

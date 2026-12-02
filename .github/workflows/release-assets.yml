@@ -1,0 +1,64 @@
+name: Release assets
+
+# Attaches to the GitHub release v<version> the tarball that npm serves and the
+# SLSA provenance that npm signed when release.yml published it. A person can
+# then check the file with `gh attestation verify` and no npm. Run it by hand
+# for a release made before this workflow.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The published version, such as 1.2.3
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published version, such as 1.2.3
+        required: true
+        type: string
+
+permissions: {}
+
+# Not github.workflow: in a call from release.yml that is the caller's group,
+# and the call would wait for its own caller.
+concurrency:
+  group: release-assets-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    name: Attach the tarball and its provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload the release assets
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the tarball and its provenance from npm
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/release-assets.sh "$VERSION" assets
+
+      # The signature, the signer and the tarball's digest, checked as a
+      # person would check them.
+      - name: Verify the provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for tgz in assets/*.tgz; do
+            gh attestation verify "$tgz" --bundle "$tgz.sigstore.json" --digest-alg sha512 \
+              --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml"
+          done
+
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: gh release upload "v$VERSION" assets/* --clobber
