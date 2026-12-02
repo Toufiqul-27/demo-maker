@@ -39,6 +39,8 @@ jobs:
       - run: pnpm fmt:check
       - run: pnpm lint
       - run: pnpm typecheck
+      # The skill examples type-check against the built package: with no dist they check nothing.
+      - run: pnpm build
       - run: pnpm skills:check
       - name: Build, and check what npm gets
         run: pnpm pack:check
