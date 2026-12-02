@@ -1,8 +1,9 @@
 name: Release
 
 # A push to main with a version that npm does not have publishes that version
-# to npm, then makes the GitHub release v<version> and attaches the tarball and
-# its signed provenance (release-assets.yml). npm trusts this workflow by
+# to npm, then makes the GitHub release v<version> with the tarball and its
+# signed provenance (release-assets.yml). The release is immutable once it is
+# published, so the files go on while it is a draft. npm trusts this workflow by
 # its file name and environment, with no token: see "Releasing" in
 # CONTRIBUTING.md.
 on:
@@ -126,9 +127,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write # make the tag and the release
+      contents: write # make the draft release
     steps:
-      - name: Make release v${{ needs.check.outputs.version }}
+      - name: Make the draft of release v${{ needs.check.outputs.version }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -137,7 +138,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "$TAG exists"
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           fi
 
   assets:
@@ -148,3 +149,18 @@ jobs:
     uses: $/.github/workflows/release-assets.yml
     with:
       version: ${{ needs.check.outputs.version }}
+
+  publish-release:
+    name: Publish the GitHub release
+    needs: [check, assets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # publish the release, which makes its tag
+    steps:
+      - name: Publish release v${{ needs.check.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.check.outputs.version }}
+        run: gh release edit "$TAG" --draft=false --latest
