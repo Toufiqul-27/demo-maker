@@ -1,6 +1,6 @@
 {
 	"name": "@slickrock/demo-maker",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"type": "module",
 	"sideEffects": false,
 	"description": "Record scripted demo clips of a web app, and compare a before and an after run with pixel and ARIA diffs.",
@@ -71,6 +71,26 @@
 		"./cli": {
 			"types": "./dist/cli.d.ts",
 			"default": "./dist/cli.js"
+		},
+		"./sizes": {
+			"types": "./dist/sizes.d.ts",
+			"default": "./dist/sizes.js"
+		},
+		"./run": {
+			"types": "./dist/run.d.ts",
+			"default": "./dist/run.js"
+		},
+		"./review": {
+			"types": "./dist/review.d.ts",
+			"default": "./dist/review.js"
+		},
+		"./gallery": {
+			"types": "./dist/gallery.d.ts",
+			"default": "./dist/gallery.js"
+		},
+		"./pages": {
+			"types": "./dist/pages.d.ts",
+			"default": "./dist/pages.js"
 		},
 		"./package.json": "./package.json"
 	},

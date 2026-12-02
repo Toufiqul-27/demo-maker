@@ -86,6 +86,8 @@ export interface Timeline {
 	viewport: { width: number; height: number };
 	/** `phone`: a touch screen; the player draws a finger dot for the cursor. */
 	device?: 'desktop' | 'phone';
+	/** The size the side recorded on, by name. */
+	size?: string;
 	realTime: boolean;
 	/** Times below are milliseconds after this wall-clock time. */
 	start: number;
