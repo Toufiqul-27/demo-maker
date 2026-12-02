@@ -29,9 +29,11 @@ Each step also runs alone: `pnpm fmt`, `pnpm lint`, `pnpm typecheck`,
 `pnpm skills:check`, `pnpm test`, `pnpm pack:check`. The tests record real
 clips with Chromium and ffmpeg, so they take about a minute.
 
-A change that adds a behavior adds a test that shows it. A fix adds a test
-that fails without the fix. CI runs the checks and the tests on each pull
-request, and a pull request merges only when they pass.
+Send a change as a pull request to `main`. A change that adds a behavior adds
+a test that shows it. A fix adds a test that fails without the fix. CI runs the
+checks, the tests, CodeQL and the dependency review on each pull request, and a
+pull request merges only when they pass. The maintainer reviews each pull
+request from another person before it merges.
 
 `pnpm smoke` installs the packed tarball with npm in a temporary folder,
 records a clip with the `demo-maker` command, and plays the share page to the
