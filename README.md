@@ -39,9 +39,10 @@ with it.
 
 ### Verify a release
 
-npm checks the package's provenance when it installs it (`npm audit
-signatures`). Each GitHub release also carries the tarball that npm serves and
-its signed SLSA provenance, so the file can be checked without npm:
+`npm audit signatures`, run in a project that installed the package, checks
+its signature and its provenance. Each GitHub release from v0.4.2 on also
+carries the tarball that npm serves and its signed SLSA provenance, so the file
+can be checked without npm:
 
 ```bash
 gh attestation verify demo-maker-1.2.3.tgz \

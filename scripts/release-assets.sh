@@ -27,7 +27,9 @@ fetch() {
 			return 0
 		fi
 		echo "attempt $attempt failed: $url" >&2
-		sleep 20
+		if ((attempt < 6)); then
+			sleep 20
+		fi
 	done
 	return 1
 }
