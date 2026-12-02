@@ -103,6 +103,21 @@ export async function buildReview(options: {
 const SHARE_MARK = '.demo-share';
 
 /**
+ * The names in a share folder's mark, or none. One read with no check before
+ * it: the file could change between a check and the read.
+ */
+function listIn(file: string): string[] {
+	try {
+		return readFileSync(file, 'utf8').split('\n').filter(Boolean);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+			return [];
+		}
+		throw error;
+	}
+}
+
+/**
  * Writes the public page of a demo into `out`, and returns it: the clips and
  * captions of the newest good run of each chosen part and size, a tab for
  * each. It has no stills, diffs, verdict, reasons, commits or internal names.
@@ -150,9 +165,7 @@ export function buildShare(options: {
 	// Only what share wrote goes: a host's own files (CNAME, _headers) stay.
 	mkdirSync(out, { recursive: true });
 	const markFile = path.join(out, SHARE_MARK);
-	const earlier = existsSync(markFile)
-		? (readFileSync(markFile, 'utf8').split('\n').filter(Boolean) as string[])
-		: [];
+	const earlier = listIn(markFile);
 	const written = readdirSync(stage);
 	for (const name of new Set([...earlier, ...written])) {
 		rmSync(path.join(out, name), { recursive: true, force: true });
