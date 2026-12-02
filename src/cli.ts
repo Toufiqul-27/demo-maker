@@ -133,8 +133,12 @@ export function checkOut(runDir: string) {
 	}
 }
 
-/** Each failure of the run's sides, in full: the call log names the locator. */
-function failuresOf(runDir: string): string[] {
+/**
+ * Each failure of the run's sides, in full: the call log names the locator.
+ * A failed side writes a report that plays, so only this tells it from a good
+ * run.
+ */
+export function failuresOf(runDir: string): string[] {
 	const failures: string[] = [];
 	if (!existsSync(runDir)) {
 		return failures;
@@ -159,10 +163,12 @@ function failuresOf(runDir: string): string[] {
 }
 
 /**
- * Puts a finished run in place. A failed run does not replace an earlier one:
- * it goes to `<out>.failed`, and the last good report stays.
+ * Puts a finished run from `stage` in place at `runDir`, and returns where it
+ * went. A failed run does not replace a good one: it goes to
+ * `<runDir>.failed`, and the last good report stays. A run that replaces
+ * another removes a stale `.failed`.
  */
-function settleRun(stage: string, runDir: string, failed: boolean): string {
+export function settleRun(stage: string, runDir: string, failed: boolean): string {
 	const hadGoodRun =
 		existsSync(path.join(runDir, 'source.json')) && failuresOf(runDir).length === 0;
 	const target = failed && hadGoodRun ? `${runDir}.failed` : runDir;

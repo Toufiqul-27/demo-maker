@@ -10,7 +10,7 @@ description: >
 metadata:
   type: core
   library: demo
-  library_version: '0.2.2'
+  library_version: '0.3.0'
 ---
 
 # Set up a project for demo clips
@@ -74,14 +74,22 @@ Then it builds the report (`buildReport`) and keeps the run in the store.
 ```ts
 import path from 'node:path';
 
-import { loadScript, readOverrides, startRun } from '@slickrock/demo-maker/cli';
+import {
+	failuresOf,
+	loadScript,
+	readOverrides,
+	settleRun,
+	startRun,
+} from '@slickrock/demo-maker/cli';
 import { trialMerge } from '@slickrock/demo-maker/git';
 import { runSide, warmUp } from '@slickrock/demo-maker/recorder';
 import { buildReport } from '@slickrock/demo-maker/report';
 
 const script = await loadScript(scriptFile);
 const sides = trialMerge(repo, 'main', 'HEAD'); // before: main; after: the branch merged onto main
-startRun(runDir, scriptFile);
+// Record into a new folder: the last good run stays until this one is done.
+const stage = `${runDir}.new`;
+startRun(stage, scriptFile);
 const plan =
 	script.kind === 'feature'
 		? [['after', sides.after]]
@@ -95,14 +103,20 @@ for (const [side, commit] of plan) {
 	await warmUp([baseUrl], storageState);
 	// The noise run repeats before: the script sees it as before.
 	const seen = side === 'before2' ? 'before' : side;
-	await runSide({ script, baseUrl, outDir: path.join(runDir, side), side: seen, storageState });
+	await runSide({ script, baseUrl, outDir: path.join(stage, side), side: seen, storageState });
 	await stopServing();
 }
 await buildReport({
-	runDir,
+	runDir: stage,
 	overrides: readOverrides(undefined, scriptFile),
 	run: { commits: { before: sides.before, after: sides.after } },
 });
+const failures = failuresOf(stage); // a failed side still writes a report that plays
+const placed = settleRun(stage, runDir, failures.length > 0); // a failure never replaces a good run
+if (failures.length > 0) {
+	console.error(failures.join('\n'));
+	process.exitCode = 1;
+}
 ```
 
 - `trialMerge` makes the after commit: the branch merged onto the main tip,

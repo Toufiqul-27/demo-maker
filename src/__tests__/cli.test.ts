@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
-import { checkOut, main, readOverrides } from '../cli.ts';
+import { checkOut, failuresOf, main, readOverrides, settleRun } from '../cli.ts';
 import { startServer, type TestServer } from './fixtures/server.ts';
 import { tempDirs } from './tempDir.ts';
 
@@ -115,6 +115,30 @@ export default {
 
 	it('prints usage and succeeds with --help', async () => {
 		await expect(main(['--help'])).resolves.toBe(0);
+	});
+});
+
+describe('the run helpers a project runner uses', () => {
+	const runIn = (folder: string, events: object[]) => {
+		mkdirSync(path.join(folder, 'after'), { recursive: true });
+		writeFileSync(path.join(folder, 'source.json'), '{}');
+		writeFileSync(path.join(folder, 'after', 'timeline.json'), JSON.stringify({ events }));
+	};
+
+	it('keeps a good run in place when the next one fails, and replaces it with a good one', () => {
+		const dir = tempDir('demo-helpers-');
+		const out = path.join(dir, 'run');
+		runIn(out, [{ type: 'stop', t: 1 }]);
+		const failed = path.join(dir, 'run.new');
+		runIn(failed, [{ type: 'fail', t: 2500, message: 'Timeout', detail: 'Call log' }]);
+		expect(failuresOf(failed)).toEqual(['after stopped at 2.5 s: Timeout\nCall log']);
+		expect(settleRun(failed, out, true)).toBe(`${out}.failed`);
+		expect(failuresOf(out)).toEqual([]);
+
+		const good = path.join(dir, 'run.new');
+		runIn(good, [{ type: 'stop', t: 1 }]);
+		expect(settleRun(good, out, false)).toBe(out);
+		expect(existsSync(`${out}.failed`)).toBe(false);
 	});
 });
 
