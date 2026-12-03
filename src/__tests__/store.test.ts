@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nascosto and the demo-maker contributors
 
-import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	utimesSync,
+	writeFileSync,
+} from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -236,6 +244,103 @@ for (let i = 0; i < 50; i++) {
 		expect(readMeta(home, 'feat/a')!.runs.map(r => r.key)).toEqual(['k1', 'k2', 'k3']);
 		expect(readMeta(home, 'feat/a')!.merged?.sha).toBe('m');
 		expect(readdirSync(demoDir(home, 'feat/a'))).toEqual(['meta.json']);
+	});
+
+	it('keeps the store in ~/demos unless DEMO_HOME names another folder', () => {
+		expect(demoHome({})).toBe(path.join(homedir(), 'demos'));
+	});
+
+	it('refuses a meta.json that is not the meta of a demo', () => {
+		const home = tempDir('demo-store-');
+		const dir = demoDir(home, 'feat/a');
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(path.join(dir, 'meta.json'), '{"name": "not a demo"}');
+		// The folder has no owner that the store can read, so it is still the branch's.
+		expect(demoDir(home, 'feat/a')).toBe(dir);
+		expect(() => readMeta(home, 'feat/a')).toThrow(/is not the meta of a demo/);
+	});
+
+	it('refuses a run with no time, or a title that is not text', () => {
+		const home = tempDir('demo-store-');
+		const { at: _at, ...timeless } = run('k1');
+		expect(() => recordRun(home, 'feat/a', timeless as RunMeta)).toThrow(/has no time/);
+		expect(() => recordRun(home, 'feat/a', run('k1', { title: 5 as unknown as string }))).toThrow(
+			/is not text/
+		);
+		expect(existsSync(path.join(demoDir(home, 'feat/a'), 'meta.json'))).toBe(false);
+	});
+
+	it('waits for a live holder of the lock, and records its run once the lock is free', async () => {
+		const home = tempDir('demo-store-');
+		recordRun(home, 'feat/a', run('k1'));
+		const lock = path.join(demoDir(home, 'feat/a'), 'meta.json.lock');
+		writeFileSync(lock, `${hostname()} ${process.pid} held`);
+		const freer = spawn(
+			process.execPath,
+			['-e', `setTimeout(() => require('fs').rmSync(${JSON.stringify(lock)}), 300)`],
+			{ stdio: 'ignore' }
+		);
+		const started = Date.now();
+		recordRun(home, 'feat/a', run('k2'));
+		expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+		expect(readMeta(home, 'feat/a')!.runs.map(r => r.key)).toEqual(['k1', 'k2']);
+		await new Promise(resolve => freer.on('exit', resolve));
+	});
+
+	it.skipIf(process.getuid?.() === 0)('fails with the reason when it cannot make the lock', () => {
+		const home = tempDir('demo-store-');
+		recordRun(home, 'feat/a', run('k1'));
+		const dir = demoDir(home, 'feat/a');
+		chmodSync(dir, 0o555);
+		try {
+			expect(() => recordRun(home, 'feat/a', run('k2'))).toThrow(/EACCES/);
+		} finally {
+			chmodSync(dir, 0o755);
+		}
+		expect(readMeta(home, 'feat/a')!.runs.map(r => r.key)).toEqual(['k1']);
+	});
+
+	it('says a run merged with no pull request number when the merge has none', () => {
+		const home = tempDir('demo-store-');
+		recordRun(home, 'feat/a', run('k1'));
+		const meta = markMerged(home, 'feat/a', { sha: 'm'.repeat(40), tree: 't1' })!;
+		expect(statusOf(meta, meta.runs[0])).toEqual({
+			merged: 'Merged as shown: the merge has the tree of this run.',
+		});
+	});
+
+	it('writes no status for a branch with no demo, or for a run whose folder is gone', () => {
+		const home = tempDir('demo-store-');
+		writeStatus(home, 'feat/none');
+		recordRun(home, 'feat/a', run('k1'));
+		writeStatus(home, 'feat/a');
+		expect(existsSync(runDir(home, 'feat/a', 'k1'))).toBe(false);
+		expect(readdirSync(demoDir(home, 'feat/a'))).toEqual(['meta.json']);
+	});
+
+	it('lists the newest run of a demo with its verdict, its merge and its older runs', () => {
+		const home = tempDir('demo-store-');
+		const verdict = {
+			unchanged: 1,
+			explained: 2,
+			unexplained: 0,
+			added: 3,
+			removed: 4,
+			unreached: 5,
+		};
+		recordRun(home, 'feat/a', run('newer', { at: '2026-11-30T12:00:00Z', verdict }));
+		recordRun(home, 'feat/a', run('older', { at: '2026-11-30T09:00:00Z' }));
+		markMerged(home, 'feat/a', { sha: 'm'.repeat(40), tree: 't1', pr: 12 });
+		recordRun(home, 'feat/b', run('single', { title: 'Single' }));
+		const html = readFileSync(writeIndex(home), 'utf8');
+		expect(html).toContain(
+			'1 unchanged, 2 explained, 0 no reason, 3 new, 4 removed, 5 not reached'
+		);
+		expect(html).toContain('<td>Merged #12</td>');
+		expect(html).toContain('>older</a>');
+		expect(html).toContain('<td>2026-11-30 12:00</td>');
+		expect(html).toContain('Single clip');
+		expect(html).toContain('<td>Open</td>');
 	});
 
 	it('lists every demo, newest first, with escaped titles', () => {
