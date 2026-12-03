@@ -32,7 +32,7 @@ jobs:
   assets:
     name: Attach the tarball and its provenance
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write # upload the release assets
     steps:
