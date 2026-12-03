@@ -16,13 +16,15 @@ import path from 'node:path';
 
 import { diffStills, diffText, type TextDiff } from './diff.ts';
 import { readRgba, writeWebp } from './media.ts';
-import { fileIn, readRunInfo, type RunInfo, writeRunInfo } from './run.ts';
+import { fileIn, readRunInfo, type RunInfo, writeReplacing, writeRunInfo } from './run.ts';
 import {
+	type Box,
 	type FailEvent,
 	readTimelineFile,
 	type StopEvent,
 	stopsOf,
 	type Timeline,
+	type TimelineEvent,
 } from './timeline.ts';
 
 /** Changes to stops after a run, keyed by stop name. No new recording is needed. */
@@ -274,8 +276,52 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 		createdAt: new Date().toISOString(),
 	};
 	const file = path.join(reportDir, 'index.html');
-	writeFileSync(file, reportHtml(data));
+	writeReplacing(file, reportHtml(data));
 	return file;
+}
+
+const boxesOf = (boxes: Box[]): Box[] => boxes.map(({ x, y, w, h }) => ({ x, y, w, h }));
+
+/**
+ * An event as the share page holds it: only the fields that the player draws.
+ * A failure, a reason, a still, a snapshot, a stop's own name and an unknown
+ * event stay out, and so does a field that a later version adds until it is
+ * named here.
+ */
+function publicEvent(event: TimelineEvent, alias: Map<string, string>): TimelineEvent | undefined {
+	switch (event.type) {
+		case 'cursor':
+		case 'down':
+		case 'up':
+			return { type: event.type, t: event.t, x: event.x, y: event.y };
+		case 'key':
+			return { type: 'key', t: event.t, label: event.label };
+		case 'idle':
+			return { type: 'idle', t: event.t, until: event.until };
+		case 'say':
+			return {
+				type: 'say',
+				t: event.t,
+				until: event.until,
+				text: event.text,
+				boxes: boxesOf(event.boxes),
+				hold: event.hold,
+			};
+		case 'stop':
+			return {
+				type: 'stop',
+				t: event.t,
+				name: alias.get(event.name) ?? 's',
+				wait: event.wait,
+				pause: event.pause,
+				caption: event.caption,
+				boxes: boxesOf(event.boxes),
+				still: '',
+				aria: '',
+			};
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -321,19 +367,10 @@ export function writeShare(
 		if (existsSync(source)) {
 			copyFileSync(fileIn(runDir, path.relative(runDir, source)), path.join(shareDir, video));
 		}
-		const events = side.timeline.events
-			.filter(event => event.type !== 'fail')
-			.map(event =>
-				event.type === 'stop'
-					? {
-							...event,
-							name: alias.get(event.name) ?? event.name,
-							reason: undefined,
-							still: '',
-							aria: '',
-						}
-					: event
-			);
+		const events = side.timeline.events.flatMap(event => {
+			const shared = publicEvent(event, alias);
+			return shared ? [shared] : [];
+		});
 		// Only the fields the player needs: a new field of the timeline stays out
 		// of the public page until it is named here.
 		const { version, title, viewport, device, size, realTime, start, duration } = side.timeline;

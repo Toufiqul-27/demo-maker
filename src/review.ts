@@ -22,6 +22,7 @@ import {
 	readOverrides,
 	removeOwn,
 	scriptOf,
+	writeReplacing,
 } from './run.ts';
 import { readTimelineFile } from './timeline.ts';
 
@@ -105,7 +106,7 @@ export async function buildReview(options: {
 			src: linkFrom(folder, page),
 		});
 	}
-	writeFileSync(out, tabsPage({ title: options.title ?? pageTitle(entries, 'Review'), entries }));
+	writeReplacing(out, tabsPage({ title: options.title ?? pageTitle(entries, 'Review'), entries }));
 	return out;
 }
 
@@ -170,7 +171,8 @@ export function buildShare(options: {
 	}
 	// Built beside the folder first: a failure leaves the last page as it was.
 	const stage = `${out}.new`;
-	removeOwn(stage, STAGE_MARK);
+	// A stage that 0.4.1 left has no mark, but holds only what share writes.
+	removeOwn(stage, STAGE_MARK, entries => entries.every(name => SHARED.test(name)));
 	mkdirSync(stage, { recursive: true });
 	writeFileSync(path.join(stage, STAGE_MARK), '');
 	const entries = runs.map(run => {
@@ -200,6 +202,6 @@ export function buildShare(options: {
 		renameSync(path.join(stage, name), path.join(out, name));
 	}
 	rmSync(stage, { recursive: true, force: true });
-	writeFileSync(markFile, `${written.join('\n')}\n`);
+	writeReplacing(markFile, `${written.join('\n')}\n`);
 	return { page: path.join(out, 'index.html'), left };
 }

@@ -18,7 +18,7 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
 fi
 
 root="$(git rev-parse --show-toplevel)"
-name="$(node -p 'require("./package.json").name')"
+name="$(node -p 'require(process.argv[1]).name' "$root/package.json")"
 work="$(mktemp -d)"
 trap 'git -C "$root" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
@@ -31,7 +31,7 @@ git -C "$root" worktree add --quiet --detach "$work/src" "v$version"
 	npm pack --silent --pack-destination "$work" >/dev/null
 )
 
-built="sha512-$(openssl dgst -sha512 -binary "$work"/*.tgz | base64 -w0)"
+built="sha512-$(openssl dgst -sha512 -binary "$work"/*.tgz | openssl base64 -A)"
 published="$(npm view "$name@$version" dist.integrity)"
 echo "built:     $built"
 echo "published: $published"

@@ -17,9 +17,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { main } from '../cli.ts';
 import { revParse } from '../git.ts';
 import { buildReport, escapeHtml } from '../report.ts';
-import { buildShare } from '../review.ts';
+import { buildReview, buildShare } from '../review.ts';
 import { settleRun } from '../run.ts';
-import { demoDir, recordRun, type RunMeta, writeIndex } from '../store.ts';
+import { demoDir, readMeta, recordRun, type RunMeta, writeIndex } from '../store.ts';
 import { startServer, type TestServer } from './fixtures/server.ts';
 import { tempDirs } from './tempDir.ts';
 
@@ -130,6 +130,51 @@ describe('a share of tampered runs', () => {
 		expect(readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('mine');
 	});
 
+	it('refuses a timeline that is a symlink out of the run', () => {
+		const { root, demo, run } = copy();
+		const timeline = path.join(run, 'after', 'timeline.json');
+		cpSync(timeline, path.join(root, 'outside.json'));
+		rmSync(timeline);
+		symlinkSync(path.join(root, 'outside.json'), timeline);
+		expect(() => buildShare({ demoDir: demo, out: path.join(root, 'site') })).toThrow(
+			/is a symlink/
+		);
+	});
+
+	it('puts no field of an event on the page that the player does not draw', () => {
+		const { root, demo, run } = copy();
+		editJson(path.join(run, 'after', 'timeline.json'), value => {
+			for (const event of value.events as Record<string, unknown>[]) {
+				event.secret = 'EVENT-SECRET';
+			}
+		});
+		const { page } = buildShare({ demoDir: demo, out: path.join(root, 'site') });
+		const html = readFileSync(
+			path.join(path.dirname(page), 'main', '640x400', 'index.html'),
+			'utf8'
+		);
+		expect(html).not.toContain('EVENT-SECRET');
+		expect(html).toContain('Seen');
+	});
+
+	it('replaces a stage that 0.4.1 left, which holds only what share writes', () => {
+		const { root, demo } = copy();
+		const site = path.join(root, 'site');
+		mkdirSync(path.join(`${site}.new`, 'main'), { recursive: true });
+		writeFileSync(path.join(`${site}.new`, 'index.html'), 'old');
+		expect(buildShare({ demoDir: demo, out: site }).page).toBe(path.join(site, 'index.html'));
+	});
+
+	it('replaces a share mark that is a symlink, and writes nothing through it', () => {
+		const { root, demo } = copy();
+		const target = victim(root);
+		const site = path.join(root, 'site');
+		mkdirSync(site);
+		symlinkSync(path.join(target, 'keep.txt'), path.join(site, '.demo-share'));
+		buildShare({ demoDir: demo, out: site });
+		expect(readFileSync(path.join(target, 'keep.txt'), 'utf8')).toBe('mine');
+	});
+
 	it("keeps a folder of the user's own that is named like its stage", () => {
 		const { root, demo } = copy();
 		const site = path.join(root, 'site');
@@ -173,6 +218,23 @@ describe('a review of a tampered run', () => {
 		await expect(buildReport({ runDir: run })).rejects.toThrow(/outside its run/);
 	});
 
+	it('replaces a page, a review or a run.json that is a symlink, and writes nothing through it', async () => {
+		const { root, demo, run } = copy();
+		const target = victim(root);
+		const keep = path.join(target, 'keep.txt');
+		const info = path.join(target, 'info.json');
+		writeFileSync(info, readFileSync(path.join(run, 'run.json')));
+		rmSync(path.join(run, 'run.json'));
+		symlinkSync(info, path.join(run, 'run.json'));
+		mkdirSync(path.join(run, 'report'), { recursive: true });
+		symlinkSync(keep, path.join(run, 'report', 'index.html'));
+		symlinkSync(keep, path.join(demo, 'review.html'));
+		await buildReport({ runDir: run, run: { label: 'rebuilt' } });
+		await buildReview({ demoDir: demo });
+		expect(readFileSync(keep, 'utf8')).toBe('mine');
+		expect(readFileSync(info, 'utf8')).not.toContain('rebuilt');
+	});
+
 	it('refuses a report folder that is a symlink, and writes nothing through it', async () => {
 		const { root, run } = copy();
 		const target = victim(root);
@@ -206,6 +268,14 @@ describe('a tampered store', () => {
 		trial: false,
 		at: '2026-12-02T10:00:00.000Z',
 		title: 'Demo',
+	});
+
+	it('keeps a run whose script has no title, and reads its store again', () => {
+		const home = tempDir('demo-store-');
+		const untitled = { ...meta('aaaaaaa-bbbbbbb'), title: undefined } as unknown as RunMeta;
+		recordRun(home, 'feat/x', untitled);
+		recordRun(home, 'feat/x', meta('ccccccc-ddddddd'));
+		expect(readMeta(home, 'feat/x')?.runs.map(run => run.title)).toEqual(['', 'Demo']);
 	});
 
 	it('refuses a run key that is not a folder name', () => {

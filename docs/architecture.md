@@ -34,9 +34,10 @@ Recording and the pages are separate steps.
 
 A run folder holds `run.json` (what was run: part, size, commits), one folder
 for each side (`before`, `before2`, `after`) with the clip, the stills, the
-ARIA snapshots and the timeline, and `stops.json` with changes that a person
-made after the run. The pages read only these files, so a page can be made
-again with no new recording.
+ARIA snapshots and the timeline, and `source.json`, which names the script.
+The `stops.json` beside the script holds changes that a person made after the
+run. The pages read only these files, so a page can be made again with no new
+recording.
 
 ## Outputs and who sees them
 

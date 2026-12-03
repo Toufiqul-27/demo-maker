@@ -95,10 +95,9 @@ function readMetaFile(dir: string): DemoMeta | undefined {
 	// The meta can come from another person's store: what names a folder or
 	// goes into the index is checked.
 	for (const run of meta.runs) {
-		checkKey(run?.key, file);
-		if (typeof run.at !== 'string' || typeof run.title !== 'string') {
-			throw new Error(`${file}: run ${run.key} has no time or title`);
-		}
+		checkRun(run, file);
+		// A script need not have a title.
+		run.title ??= '';
 	}
 	if (meta.merged?.pr !== undefined && !Number.isInteger(meta.merged.pr)) {
 		throw new Error(`${file}: the merged pull request is not a number`);
@@ -144,6 +143,17 @@ function checkKey(key: unknown, where: string): string {
 		throw new Error(`${where}: the run key ${JSON.stringify(key)} is not a folder name`);
 	}
 	return key;
+}
+
+/** What names a folder or goes into the index: checked before a write and after a read. */
+function checkRun(run: RunMeta, where: string) {
+	checkKey(run?.key, where);
+	if (typeof run.at !== 'string') {
+		throw new Error(`${where}: run ${run.key} has no time`);
+	}
+	if (run.title !== undefined && typeof run.title !== 'string') {
+		throw new Error(`${where}: the title of run ${run.key} is not text`);
+	}
 }
 
 export const runDir = (home: string, branch: string, key: string) =>
@@ -253,7 +263,7 @@ export function recordRun(home: string, branch: string, run: RunMeta): DemoMeta 
 		if (other && other.branch !== branch) {
 			throw new Error(`${dir} holds the demo of ${other.branch}`);
 		}
-		checkKey(run.key, branch);
+		checkRun(run, branch);
 		const meta = other ?? { branch, runs: [] };
 		meta.runs = [...meta.runs.filter(other => other.key !== run.key), run];
 		writeMeta(dir, meta);

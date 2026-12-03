@@ -37,16 +37,16 @@ for the team. The share folder is for the public.
 
 ## Threats and countermeasures
 
-| Threat (CWE)                                    | Countermeasure                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Script injection into a page (CWE-79)           | Every text goes into a page through `escapeHtml` (`report.ts`), which escapes `& < > " '`. Page data is JSON in a `type="application/json"` element, with `<` escaped. The player builds the page with `textContent` and `setAttribute`, never `innerHTML`. The share page has a Content Security Policy that lets only the player's script run, by its hash. |
-| Paths out of a folder (CWE-22, CWE-73)          | Names that make a folder or a file are checked where they are read, not only where they are written: part and size (`checkRunInfo`, `run.ts`), stop names and the clip, still and ARIA names (`checkTimeline`, `timeline.ts`), store run keys (`store.ts`), and each name in a share mark (`review.ts`). Command flags are checked the same way (`cli.ts`).   |
-| Symlinks out of a run (CWE-59)                  | A file of a run is read or copied only through `fileIn` (`run.ts`), which refuses a path whose real location is outside the run. A symlinked report folder is refused before anything is deleted or written in it.                                                                                                                                            |
-| Deleting what the tool did not make (CWE-73)    | A run folder must hold only what a run makes (`checkOut`). A share or gallery folder must be empty or hold the tool's mark. A stage, `.old` or `.failed` folder beside a run or a share is deleted only when it holds the tool's mark or nothing (`removeOwn`).                                                                                               |
-| Races between check and use (CWE-367)           | A share mark is read once, with no check before it. Runs are built in a stage and renamed into place. The store writes files atomically, and its lock holds a token that each writer checks.                                                                                                                                                                  |
-| Command and argument injection (CWE-78, CWE-88) | Programs run with argument lists, never a shell. Names in the ffmpeg concat list are quoted, and a line break is refused. An image is read with the image demuxer only, file protocol only, no sequence pattern, and an absolute path. git gets `--end-of-options` before a ref.                                                                              |
-| Internal data in the share page (CWE-200)       | `writeShare` takes only the timeline fields that the player needs, drops failure events, reasons, stills, ARIA and the base URL, and names stops by number. A failed run and a try are left out. The storage state goes only to Chromium.                                                                                                                     |
-| Supply chain (CWE-1104, CWE-494)                | One runtime dependency (Playwright). Dependencies wait 7 days after release. Actions are pinned to commits. Each workflow job has least permissions. The release builds with no publish rights, and publishes through npm trusted publishing with provenance, after a person approves. Releases reproduce bit for bit.                                        |
+| Threat (CWE)                                    | Countermeasure                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Script injection into a page (CWE-79)           | Every text goes into a page through `escapeHtml` (`report.ts`), which escapes `& < > " '`. Page data is JSON in a `type="application/json"` element, with `<` escaped. The player builds the page with `textContent` and `setAttribute`, never `innerHTML`. The share page has a Content Security Policy that lets only the player's script run, by its hash.                                               |
+| Paths out of a folder (CWE-22, CWE-73)          | Names that make a folder or a file are checked where they are read, not only where they are written: part and size (`checkRunInfo`, `run.ts`), stop names and the clip, still and ARIA names (`checkTimeline`, `timeline.ts`), store run keys (`store.ts`), and each name in a share mark (`review.ts`). Command flags are checked the same way (`cli.ts`).                                                 |
+| Symlinks out of a run (CWE-59)                  | The stills, snapshots and clips that a command reads or copies go through `fileIn` (`run.ts`), which refuses a path whose real location is outside the run and returns that real path. A symlinked timeline, side folder or report folder is refused. Pages, marks and `run.json` are written by a rename over the file (`writeReplacing`), so a symlink in their place is replaced, never written through. |
+| Deleting what the tool did not make (CWE-73)    | A run folder must hold only what a run makes (`checkOut`). A share or gallery folder must be empty or hold the tool's mark. A stage, `.old` or `.failed` folder beside a run or a share is deleted only when it holds the tool's mark or nothing (`removeOwn`).                                                                                                                                             |
+| Races between check and use (CWE-367)           | A share mark is read once, with no check before it. Runs are built in a stage and renamed into place. The store writes files atomically, and its lock holds a token that each writer checks.                                                                                                                                                                                                                |
+| Command and argument injection (CWE-78, CWE-88) | Programs run with argument lists, never a shell. Names in the ffmpeg concat list are quoted, and a line break is refused. An image is read with the image demuxer only, file protocol only, no sequence pattern, and an absolute path. git gets `--end-of-options` before a ref.                                                                                                                            |
+| Internal data in the share page (CWE-200)       | `writeShare` takes only the timeline fields that the player needs, drops failure events, reasons, stills, ARIA and the base URL, and names stops by number. A failed run and a try are left out. The storage state goes only to Chromium.                                                                                                                                                                   |
+| Supply chain (CWE-1104, CWE-494)                | One runtime dependency (Playwright). Dependencies wait 7 days after release. Actions are pinned to commits. Each workflow job has least permissions. The release builds with no publish rights, and publishes through npm trusted publishing with provenance, after a person approves. Releases reproduce bit for bit.                                                                                      |
 
 ## Design principles
 
@@ -55,8 +55,9 @@ for the team. The share folder is for the public.
 - **Fail-safe defaults:** a value read from disk that is not what the tool
   writes stops the command, with the file named. A failed run never replaces
   a good one.
-- **Complete mediation:** every read of a run folder goes through the same
-  checks (`readRunInfo`, `readTimelineFile`, `fileIn`).
+- **Complete mediation:** the run data that names files, or that reaches a
+  page, is read through one checker for each kind (`readRunInfo`,
+  `readTimelineFile`, `fileIn`, the store's `checkRun`).
 - **Economy of mechanism:** one escape function, one checker for each file
   kind, no shell, one runtime dependency.
 - **Separation of outputs:** the internal pages and the public share page are
@@ -70,6 +71,9 @@ for the team. The share folder is for the public.
 - **A review page loads `status.js` from beside its run**, for the store's
   status banner, and has no Content Security Policy, because a `file://` page
   has no origin for a policy to name. Open the review pages of runs you trust.
+- **The `stops.json` of a run** is read from beside the script that
+  `source.json` names, as a person edits it there. Only its waits, pauses,
+  captions and reasons are used.
 - **The share page's policy names only scripts.** Clips and styles load from
   its own folder, and on `file://` a wider policy would block them.
 
@@ -95,8 +99,13 @@ fixed, and has a test that fails without the fix
    checked on read.
 6. Stage, `.old` and `.failed` folders beside a run or a share were deleted
    whatever they held. Fixed by `removeOwn`.
-7. Hardening: the image reader, git refs, single quotes and the share
-   timeline fields, as in the table above.
+7. A second pass found that `review` could still write through a symlinked
+   page, review page or `run.json`, and read a symlinked timeline; that event
+   fields reached the share page; and that a run with no title made its
+   store unreadable. Fixed by `writeReplacing`, the timeline symlink check, a
+   field list for each event, and `checkRun`.
+8. Hardening: the image reader, git refs and single quotes, as in the table
+   above.
 
 The limits above are accepted, and documented for users in
 [SECURITY.md](../SECURITY.md).

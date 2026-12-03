@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nascosto and the demo-maker contributors
 
+import { randomUUID } from 'node:crypto';
 import {
 	existsSync,
 	mkdirSync,
@@ -48,7 +49,7 @@ export function startRun(runDir: string, scriptFile: string, info: RunInfo = {})
 		rmSync(path.join(runDir, side), { recursive: true, force: true });
 	}
 	mkdirSync(runDir, { recursive: true });
-	writeFileSync(
+	writeReplacing(
 		path.join(runDir, 'source.json'),
 		JSON.stringify({ script: path.resolve(scriptFile) })
 	);
@@ -110,9 +111,10 @@ export function readRunInfo(runDir: string): RunInfo {
 }
 
 /**
- * The path of a file of a run, refused when it resolves outside the run, as a
- * symlink or a `..` can make it: a review reads it into a page, and a share
- * copies it to the public.
+ * The real path of a file of a run, refused when it resolves outside the run,
+ * as a symlink or a `..` can make it: a review reads it into a page, and a
+ * share copies it to the public. The real path is returned, so a link swapped
+ * in after the check is not followed.
  */
 export function fileIn(runDir: string, relative: string): string {
 	const root = realpathSync(runDir);
@@ -121,7 +123,20 @@ export function fileIn(runDir: string, relative: string): string {
 	if (!real.startsWith(`${root}${path.sep}`)) {
 		throw new Error(`${file} is outside its run ${runDir}`);
 	}
-	return file;
+	return real;
+}
+
+/**
+ * Writes a file by a rename over it. A symlink in its place, which a folder
+ * from someone else can hold, is replaced, never written through.
+ */
+export function writeReplacing(file: string, data: string) {
+	const temp = path.join(
+		path.dirname(file),
+		`.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`
+	);
+	writeFileSync(temp, data, { flag: 'wx' });
+	renameSync(temp, file);
 }
 
 /**
@@ -129,14 +144,17 @@ export function fileIn(runDir: string, relative: string): string {
  * that it did not make: such a folder holds `mark`, or nothing. A folder of
  * the user's own, named like a stage, stays.
  */
-export function removeOwn(dir: string, mark: string) {
-	if (checkOwn(dir, mark)) {
+export function removeOwn(dir: string, mark: string, isOwn?: (entries: string[]) => boolean) {
+	if (checkOwn(dir, mark, isOwn)) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
-/** Whether `dir` is there; refuses it when it is there and this tool did not make it. */
-function checkOwn(dir: string, mark: string): boolean {
+/**
+ * Whether `dir` is there; refuses it when it is there and this tool did not
+ * make it. `isOwn` knows a folder that an older version left with no mark.
+ */
+function checkOwn(dir: string, mark: string, isOwn?: (entries: string[]) => boolean): boolean {
 	let entries: string[];
 	try {
 		entries = readdirSync(dir);
@@ -146,7 +164,7 @@ function checkOwn(dir: string, mark: string): boolean {
 		}
 		throw error;
 	}
-	if (entries.length > 0 && !entries.includes(mark)) {
+	if (entries.length > 0 && !entries.includes(mark) && !isOwn?.(entries)) {
 		throw new Error(`${dir} is in the way, and demo-maker did not make it: move it or delete it`);
 	}
 	return true;
@@ -154,7 +172,10 @@ function checkOwn(dir: string, mark: string): boolean {
 
 /** Adds to the run's info. */
 export function writeRunInfo(runDir: string, info: RunInfo) {
-	writeFileSync(path.join(runDir, 'run.json'), JSON.stringify({ ...readRunInfo(runDir), ...info }));
+	writeReplacing(
+		path.join(runDir, 'run.json'),
+		JSON.stringify({ ...readRunInfo(runDir), ...info })
+	);
 }
 
 /** The stops.json beside a script, or the given file: waits, captions and reasons by stop name. */

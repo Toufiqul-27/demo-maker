@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nascosto and the demo-maker contributors
 
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { sizeOf } from './sizes.ts';
 
@@ -155,9 +156,16 @@ export function checkTimeline(timeline: Timeline, file: string): Timeline {
 	return timeline;
 }
 
-/** Reads a timeline.json, checked: see `checkTimeline`. */
-export const readTimelineFile = (file: string): Timeline =>
-	checkTimeline(JSON.parse(readFileSync(file, 'utf8')) as Timeline, file);
+/**
+ * Reads a timeline.json, checked: see `checkTimeline`. A symlinked file or
+ * side folder is refused, as it could bring a file from outside the run.
+ */
+export function readTimelineFile(file: string): Timeline {
+	if (lstatSync(file).isSymbolicLink() || lstatSync(path.dirname(file)).isSymbolicLink()) {
+		throw new Error(`${file} is a symlink, or in one: a timeline is read only inside its run`);
+	}
+	return checkTimeline(JSON.parse(readFileSync(file, 'utf8')) as Timeline, file);
+}
 
 export const stopsOf = (timeline: Timeline) =>
 	timeline.events.filter((event): event is StopEvent => event.type === 'stop');
