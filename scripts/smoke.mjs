@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 // Installs the package as npm users get it, records a clip of a small page with
 // the `demo-maker` command, and plays the share page to the end in Chromium.
 // The tests run the source; this runs the tarball. `--keep` keeps the folder.

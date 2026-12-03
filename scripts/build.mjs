@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 // Builds dist/: the compiled modules, and the player as source next to them,
 // where report.js reads it. Run it with `pnpm build`, which puts the `tsc` of
 // node_modules/.bin on the PATH.
