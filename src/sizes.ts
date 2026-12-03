@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 /** A screen that a run records on. */
 export interface Size {
 	/** `phone`, `tablet`, `laptop`, `desktop`, or `WIDTHxHEIGHT` (with `-touch` for a touch screen). */

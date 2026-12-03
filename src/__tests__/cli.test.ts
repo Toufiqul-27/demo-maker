@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import {
 	existsSync,
 	lstatSync,
@@ -251,7 +254,7 @@ describe('the run helpers a project runner uses', () => {
 	it('keeps a good run in place when the next one fails, and replaces it with a good one', () => {
 		const dir = tempDir('demo-helpers-');
 		const out = path.join(dir, 'run');
-		runIn(out, [{ type: 'stop', t: 1 }]);
+		runIn(out, [{ type: 'stop', t: 1, name: 's', still: 'stops/s.webp', aria: 'aria/s.txt' }]);
 		const failed = path.join(dir, 'run.new');
 		runIn(failed, [{ type: 'fail', t: 2500, message: 'Timeout', detail: 'Call log' }]);
 		expect(failuresOf(failed)).toEqual(['after stopped at 2.5 s: Timeout\nCall log']);
@@ -259,7 +262,7 @@ describe('the run helpers a project runner uses', () => {
 		expect(failuresOf(out)).toEqual([]);
 
 		const good = path.join(dir, 'run.new');
-		runIn(good, [{ type: 'stop', t: 1 }]);
+		runIn(good, [{ type: 'stop', t: 1, name: 's', still: 'stops/s.webp', aria: 'aria/s.txt' }]);
 		expect(settleRun(good, out, false)).toBe(out);
 		expect(existsSync(`${out}.failed`)).toBe(false);
 	});

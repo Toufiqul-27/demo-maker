@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +12,7 @@ import { runSide } from '../recorder.ts';
 import { buildReport, type ReportData, writeShare } from '../report.ts';
 import type { DemoScript } from '../script.ts';
 import { startServer, type TestServer } from './fixtures/server.ts';
+import { covered, saveCovered } from './playerCoverage.ts';
 import { tempDirs } from './tempDir.ts';
 
 const tempDir = tempDirs();
@@ -138,7 +142,7 @@ describe('the share page of a run', () => {
 				path.join(shareDir, 'index.html'),
 				path.join(runDir, 'report', 'index.html'),
 			]) {
-				const page = await browser.newPage();
+				const page = await covered(await browser.newPage());
 				const errors: string[] = [];
 				page.on('pageerror', error => errors.push(error.message));
 				await page.goto(`file://${file}`);
@@ -149,6 +153,7 @@ describe('the share page of a run', () => {
 				await page.close();
 			}
 		} finally {
+			await saveCovered();
 			await browser.close();
 		}
 	}, 60_000);
@@ -208,13 +213,14 @@ describe('the share command', () => {
 	it('shows the run in its frame with no error', async () => {
 		const browser = await chromium.launch();
 		try {
-			const page = await browser.newPage();
+			const page = await covered(await browser.newPage());
 			const errors: string[] = [];
 			page.on('pageerror', error => errors.push(error.message));
 			await page.goto(`file://${path.join(shareDir, 'index.html')}`);
 			await page.frameLocator('#page').locator('.play').waitFor();
 			expect(errors).toEqual([]);
 		} finally {
+			await saveCovered();
 			await browser.close();
 		}
 	}, 60_000);

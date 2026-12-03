@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -91,6 +94,21 @@ export async function writeWebp(file: string, image: Rgba | Uint8Array) {
 	);
 }
 
+/**
+ * The input options for one image file. A still or a screenshot can come from
+ * someone else: only the PNG, WebP and JPEG demuxers may read it, by its
+ * content (no concat list, no playlist, no sequence pattern), only from a
+ * file, and an absolute path never reads as an option.
+ */
+const imageInput = (file: string) => [
+	'-format_whitelist',
+	'png_pipe,webp_pipe,jpeg_pipe',
+	'-protocol_whitelist',
+	'file',
+	'-i',
+	path.resolve(file),
+];
+
 export async function readRgba(file: string): Promise<Rgba> {
 	const probe = await run('ffprobe', [
 		'-v',
@@ -101,7 +119,7 @@ export async function readRgba(file: string): Promise<Rgba> {
 		'stream=width,height',
 		'-of',
 		'csv=p=0:s=x',
-		file,
+		...imageInput(file),
 	]);
 	const [width, height] = probe.toString().trim().split('x').map(Number);
 	if (!width || !height) {
@@ -109,8 +127,7 @@ export async function readRgba(file: string): Promise<Rgba> {
 	}
 	const data = await run('ffmpeg', [
 		...FFMPEG,
-		'-i',
-		file,
+		...imageInput(file),
 		'-f',
 		'rawvideo',
 		'-pix_fmt',

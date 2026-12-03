@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import type { Locator, Page } from 'playwright';
 
 import type { Pace, PaceName } from './pace.ts';

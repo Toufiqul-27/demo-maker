@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
+import { readFileSync } from 'node:fs';
+
+import { sizeOf } from './sizes.ts';
+
 /** A box in CSS pixels of the viewport. */
 export interface Box {
 	x: number;
@@ -97,6 +104,60 @@ export interface Timeline {
 	video: string;
 	events: TimelineEvent[];
 }
+
+/** A stop name becomes a file name. */
+export const STOP_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The file names that the recorder gives a stop's still and ARIA snapshot. */
+export const stillOf = (name: string) => `stops/${name}.webp`;
+export const ariaOf = (name: string) => `aria/${name}.txt`;
+
+/** Whether a size name is one that `sizeOf` gives: it names a folder. */
+export function isSizeName(name: unknown): name is string {
+	try {
+		return typeof name === 'string' && sizeOf(name).name === name;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Refuses a timeline whose fields that name files are not the recorder's own.
+ * A run folder can come from another branch or another person, and a review
+ * or a share reads and copies files by these names.
+ */
+export function checkTimeline(timeline: Timeline, file: string): Timeline {
+	const bad = (what: string) => new Error(`${file}: ${what}, which a recording does not make`);
+	if (typeof timeline !== 'object' || timeline === null) {
+		throw bad('not a timeline');
+	}
+	// A side cut off while it was written can have no clip yet.
+	if (timeline.video !== undefined && timeline.video !== 'video.mp4') {
+		throw bad(`the clip ${JSON.stringify(timeline.video)}`);
+	}
+	if (timeline.size !== undefined && !isSizeName(timeline.size)) {
+		throw bad(`the size ${JSON.stringify(timeline.size)}`);
+	}
+	if (timeline.events !== undefined && !Array.isArray(timeline.events)) {
+		throw bad('events that are not a list');
+	}
+	for (const event of timeline.events ?? []) {
+		if (event?.type !== 'stop') {
+			continue;
+		}
+		if (typeof event.name !== 'string' || !STOP_NAME.test(event.name)) {
+			throw bad(`the stop name ${JSON.stringify(event.name)}`);
+		}
+		if (event.still !== stillOf(event.name) || event.aria !== ariaOf(event.name)) {
+			throw bad(`the files ${JSON.stringify([event.still, event.aria])} of stop ${event.name}`);
+		}
+	}
+	return timeline;
+}
+
+/** Reads a timeline.json, checked: see `checkTimeline`. */
+export const readTimelineFile = (file: string): Timeline =>
+	checkTimeline(JSON.parse(readFileSync(file, 'utf8')) as Timeline, file);
 
 export const stopsOf = (timeline: Timeline) =>
 	timeline.events.filter((event): event is StopEvent => event.type === 'stop');

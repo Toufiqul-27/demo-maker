@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { createHash, randomUUID } from 'node:crypto';
 import {
 	existsSync,
@@ -89,6 +92,17 @@ function readMetaFile(dir: string): DemoMeta | undefined {
 	if (typeof meta?.branch !== 'string' || !Array.isArray(meta.runs)) {
 		throw new Error(`${file} is not the meta of a demo`);
 	}
+	// The meta can come from another person's store: what names a folder or
+	// goes into the index is checked.
+	for (const run of meta.runs) {
+		checkKey(run?.key, file);
+		if (typeof run.at !== 'string' || typeof run.title !== 'string') {
+			throw new Error(`${file}: run ${run.key} has no time or title`);
+		}
+	}
+	if (meta.merged?.pr !== undefined && !Number.isInteger(meta.merged.pr)) {
+		throw new Error(`${file}: the merged pull request is not a number`);
+	}
 	return meta;
 }
 
@@ -122,8 +136,18 @@ export function demoDir(home: string, branch: string): string {
 	return owner === undefined || owner === branch ? preferred : candidates[1];
 }
 
+/** A run key names a folder: one plain segment, never `.` or `..`. */
+const KEY = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function checkKey(key: unknown, where: string): string {
+	if (typeof key !== 'string' || !KEY.test(key)) {
+		throw new Error(`${where}: the run key ${JSON.stringify(key)} is not a folder name`);
+	}
+	return key;
+}
+
 export const runDir = (home: string, branch: string, key: string) =>
-	path.join(demoDir(home, branch), 'runs', key);
+	path.join(demoDir(home, branch), 'runs', checkKey(key, branch));
 
 /** A reader sees the old file or the new one, never a part of one. */
 function writeAtomic(file: string, data: string) {
@@ -229,6 +253,7 @@ export function recordRun(home: string, branch: string, run: RunMeta): DemoMeta 
 		if (other && other.branch !== branch) {
 			throw new Error(`${dir} holds the demo of ${other.branch}`);
 		}
+		checkKey(run.key, branch);
 		const meta = other ?? { branch, runs: [] };
 		meta.runs = [...meta.runs.filter(other => other.key !== run.key), run];
 		writeMeta(dir, meta);
@@ -348,14 +373,16 @@ export function writeIndex(home: string): string {
 	const rows = demos.map(({ folder, meta }) => {
 		const run = latest(meta);
 		const href = (key: string) => escapeHtml(`${folder}/runs/${key}/report/index.html`);
-		const state = meta.merged ? `Merged${meta.merged.pr ? ` #${meta.merged.pr}` : ''}` : 'Open';
+		const state = escapeHtml(
+			meta.merged ? `Merged${meta.merged.pr ? ` #${meta.merged.pr}` : ''}` : 'Open'
+		);
 		const older = meta.runs
 			.filter(other => other !== run)
 			.map(other => `<a href="${href(other.key)}">${escapeHtml(other.key)}</a>`)
 			.join(' ');
 		return `<tr><td><a href="${href(run.key)}">${escapeHtml(run.title)}</a></td>
 <td><code>${escapeHtml(meta.branch)}</code></td><td>${state}</td><td>${escapeHtml(verdictText(run.verdict))}</td>
-<td>${run.at.slice(0, 16).replace('T', ' ')}</td><td>${older}</td></tr>`;
+<td>${escapeHtml(run.at.slice(0, 16).replace('T', ' '))}</td><td>${older}</td></tr>`;
 	});
 	const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Demos</title>

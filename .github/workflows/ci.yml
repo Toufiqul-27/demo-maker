@@ -109,7 +109,15 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install chromium
 
-      - run: pnpm test:run
+      # One Node runs the tests with coverage, the player included, and fails
+      # below the floors in scripts/coverage.mjs.
+      - name: Test with coverage
+        if: matrix.node == '26'
+        run: pnpm coverage
+
+      - name: Test
+        if: matrix.node != '26'
+        run: pnpm test:run
 
       - name: Record a clip with the packed package
         run: pnpm smoke

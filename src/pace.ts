@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 export type PaceName = 'calm' | 'normal' | 'brisk';
 
 /** All times are milliseconds. */

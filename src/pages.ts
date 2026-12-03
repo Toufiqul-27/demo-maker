@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { createHash } from 'node:crypto';
 
 import { escapeHtml } from './report.ts';

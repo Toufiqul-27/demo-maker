@@ -1,8 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -10,7 +14,10 @@ import {
 import path from 'node:path';
 
 import type { StopOverrides } from './report.ts';
-import type { Timeline } from './timeline.ts';
+import { isSizeName, readTimelineFile } from './timeline.ts';
+
+/** A part or side name: kebab-case, as it names a folder. */
+export const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** What a run is, kept in its `run.json`. */
 export interface RunInfo {
@@ -56,9 +63,93 @@ export function scriptOf(runDir: string): string | undefined {
 		: undefined;
 }
 
+/**
+ * Refuses a run.json whose part or size is not a name that a run gives: they
+ * name the folders that review and share write. A run folder can come from
+ * another branch or another person.
+ */
+export function checkRunInfo(info: RunInfo, file: string): RunInfo {
+	const bad = (what: string) => new Error(`${file}: ${what}, which a run does not write`);
+	if (typeof info !== 'object' || info === null || Array.isArray(info)) {
+		throw bad('not a run info');
+	}
+	if (
+		info.part !== undefined &&
+		info.part !== '' &&
+		!(typeof info.part === 'string' && NAME.test(info.part))
+	) {
+		throw bad(`the part ${JSON.stringify(info.part)}`);
+	}
+	if (info.size !== undefined && !isSizeName(info.size)) {
+		throw bad(`the size ${JSON.stringify(info.size)}`);
+	}
+	for (const key of ['title', 'label', 'at'] as const) {
+		if (info[key] !== undefined && typeof info[key] !== 'string') {
+			throw bad(`a ${key} that is not text`);
+		}
+	}
+	if (info.try !== undefined && typeof info.try !== 'boolean') {
+		throw bad('a try that is not true or false');
+	}
+	if (
+		info.commits !== undefined &&
+		(typeof info.commits !== 'object' ||
+			info.commits === null ||
+			Object.values(info.commits).some(sha => typeof sha !== 'string'))
+	) {
+		throw bad('commits that are not text');
+	}
+	return info;
+}
+
 export function readRunInfo(runDir: string): RunInfo {
 	const file = path.join(runDir, 'run.json');
-	return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RunInfo) : {};
+	return existsSync(file)
+		? checkRunInfo(JSON.parse(readFileSync(file, 'utf8')) as RunInfo, file)
+		: {};
+}
+
+/**
+ * The path of a file of a run, refused when it resolves outside the run, as a
+ * symlink or a `..` can make it: a review reads it into a page, and a share
+ * copies it to the public.
+ */
+export function fileIn(runDir: string, relative: string): string {
+	const root = realpathSync(runDir);
+	const file = path.resolve(runDir, relative);
+	const real = realpathSync(file);
+	if (!real.startsWith(`${root}${path.sep}`)) {
+		throw new Error(`${file} is outside its run ${runDir}`);
+	}
+	return file;
+}
+
+/**
+ * Removes a folder that this tool put beside a run or a page, and refuses one
+ * that it did not make: such a folder holds `mark`, or nothing. A folder of
+ * the user's own, named like a stage, stays.
+ */
+export function removeOwn(dir: string, mark: string) {
+	if (checkOwn(dir, mark)) {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+/** Whether `dir` is there; refuses it when it is there and this tool did not make it. */
+function checkOwn(dir: string, mark: string): boolean {
+	let entries: string[];
+	try {
+		entries = readdirSync(dir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+			return false;
+		}
+		throw error;
+	}
+	if (entries.length > 0 && !entries.includes(mark)) {
+		throw new Error(`${dir} is in the way, and demo-maker did not make it: move it or delete it`);
+	}
+	return true;
 }
 
 /** Adds to the run's info. */
@@ -91,7 +182,7 @@ export function failuresOf(runDir: string): string[] {
 		if (!existsSync(file)) {
 			continue;
 		}
-		const timeline = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
+		const timeline = readTimelineFile(file);
 		// A side cut off mid-write has no events: nothing to report from it.
 		for (const event of timeline.events ?? []) {
 			if (event.type === 'fail') {
@@ -117,10 +208,14 @@ export function settleRun(stage: string, runDir: string, failed: boolean): strin
 	const target = failed && hadGoodRun ? `${runDir}.failed` : runDir;
 	if (target === runDir) {
 		// An older failed run is no longer news once <out> holds a newer run.
-		rmSync(`${runDir}.failed`, { recursive: true, force: true });
+		removeOwn(`${runDir}.failed`, 'source.json');
 	}
 	const old = `${target}.old`;
-	rmSync(old, { recursive: true, force: true });
+	removeOwn(old, 'source.json');
+	// The run folder was checked before the run; a `.failed` beside it was not.
+	if (target !== runDir) {
+		checkOwn(target, 'source.json');
+	}
 	if (existsSync(target)) {
 		renameSync(target, old);
 	}
@@ -156,7 +251,7 @@ function sizeOfFound(dir: string, info: RunInfo): string {
 	for (const side of ['after', 'demo', 'before']) {
 		const file = path.join(dir, side, 'timeline.json');
 		if (existsSync(file)) {
-			const timeline = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
+			const timeline = readTimelineFile(file);
 			return timeline.size ?? (timeline.device === 'phone' ? 'phone' : 'laptop');
 		}
 	}
