@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nascosto and the demo-maker contributors
 
-import { lstatSync, readFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { sizeOf } from './sizes.ts';
@@ -161,10 +161,27 @@ export function checkTimeline(timeline: Timeline, file: string): Timeline {
  * side folder is refused, as it could bring a file from outside the run.
  */
 export function readTimelineFile(file: string): Timeline {
-	if (lstatSync(file).isSymbolicLink() || lstatSync(path.dirname(file)).isSymbolicLink()) {
-		throw new Error(`${file} is a symlink, or in one: a timeline is read only inside its run`);
+	const refuse = () =>
+		new Error(`${file} is a symlink, or in one: a timeline is read only inside its run`);
+	if (lstatSync(path.dirname(file)).isSymbolicLink()) {
+		throw refuse();
 	}
-	return checkTimeline(JSON.parse(readFileSync(file, 'utf8')) as Timeline, file);
+	// O_NOFOLLOW refuses a symlink as the file opens, so no link can be swapped
+	// in between a check and the read. Windows has no such flag.
+	let fd: number;
+	try {
+		fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+			throw refuse();
+		}
+		throw error;
+	}
+	try {
+		return checkTimeline(JSON.parse(readFileSync(fd, 'utf8')) as Timeline, file);
+	} finally {
+		closeSync(fd);
+	}
 }
 
 export const stopsOf = (timeline: Timeline) =>
