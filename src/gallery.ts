@@ -1,9 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { diffStills } from './diff.ts';
 import { readRgba, writeWebp } from './media.ts';
 import { escapeHtml } from './report.ts';
+import { writeReplacing } from './run.ts';
 
 /** The screenshot files a gallery pairs. */
 const SHOT = /\.(png|webp|jpe?g)$/i;
@@ -125,9 +129,9 @@ export async function gallery(options: {
 		return `<section><h2>${escapeHtml(row.name)} <small>${escapeHtml(state)}</small></h2><div class="row">${images.join('')}</div></section>`;
 	});
 	const changed = rows.filter(row => (row.changed ?? 0) > 0 || row.status === 'new').length;
-	writeFileSync(path.join(out, GALLERY_MARK), '');
+	writeReplacing(path.join(out, GALLERY_MARK), '');
 	const page = path.join(out, 'index.html');
-	writeFileSync(
+	writeReplacing(
 		page,
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>

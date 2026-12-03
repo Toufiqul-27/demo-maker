@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { describe, expect, it } from 'vite-plus/test';
 
 import { sizeLabel } from '../pages.ts';

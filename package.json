@@ -1,6 +1,6 @@
 {
 	"name": "@slickrock/demo-maker",
-	"version": "0.4.1",
+	"version": "0.4.2",
 	"type": "module",
 	"sideEffects": false,
 	"description": "Record scripted demo clips of a web app, and compare a before and an after run with pixel and ARIA diffs.",
@@ -110,7 +110,8 @@
 		"pack:check": "pnpm build && publint --strict && attw --pack . --profile esm-only",
 		"smoke": "node scripts/smoke.mjs",
 		"deps:newest": "node scripts/newest.mjs",
-		"check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm build && pnpm skills:check && pnpm test:run && pnpm pack:check"
+		"check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm build && pnpm skills:check && pnpm test:run && pnpm pack:check",
+		"coverage": "node --disable-warning=ExperimentalWarning scripts/coverage.mjs"
 	},
 	"dependencies": {
 		"playwright": "^1.65.1"
@@ -119,7 +120,10 @@
 		"@arethetypeswrong/cli": "^0.18.5",
 		"@tanstack/intent": "^0.5.6",
 		"@types/node": "^26.6.10",
+		"@vitest/coverage-v8": "5.1.1",
+		"ast-v8-to-istanbul": "1.0.8",
 		"fast-check": "^4.11.0",
+		"istanbul-lib-coverage": "3.2.2",
 		"publint": "^0.3.25",
 		"typescript": "^7.0.2",
 		"vite-plus": "1.8.0"

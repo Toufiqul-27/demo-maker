@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 // The report page inlines this file after Node strips its types. It has no
 // imports: the page must open from disk, with no server and no bundler.
 

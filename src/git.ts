@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const git = (cwd: string, args: string[], env?: NodeJS.ProcessEnv) =>
@@ -21,10 +24,10 @@ const TRIAL_IDENTITY = {
 };
 
 export const revParse = (cwd: string, ref: string) =>
-	git(cwd, ['rev-parse', '--verify', `${ref}^{commit}`]);
+	git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]);
 
 export const treeOf = (cwd: string, ref: string) =>
-	git(cwd, ['rev-parse', '--verify', `${ref}^{tree}`]);
+	git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{tree}`]);
 
 export const isAncestor = (cwd: string, ancestor: string, of: string) =>
 	spawnSync('git', ['merge-base', '--is-ancestor', ancestor, of], { cwd }).status === 0;

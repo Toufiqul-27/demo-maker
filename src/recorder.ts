@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -17,7 +20,15 @@ import {
 	type TypeOptions,
 } from './script.ts';
 import { scriptSizes, type Size, SIZES, sizeOf } from './sizes.ts';
-import type { Box, SayEvent, Timeline, TimelineEvent } from './timeline.ts';
+import {
+	ariaOf,
+	type Box,
+	type SayEvent,
+	stillOf,
+	STOP_NAME,
+	type Timeline,
+	type TimelineEvent,
+} from './timeline.ts';
 
 export interface RunOptions {
 	script: DemoScript;
@@ -91,9 +102,6 @@ const MAX_HIGHLIGHTS = 12;
 
 /** How many times the cursor follows a target that moves before the action fails. */
 const MAX_AIMS = 5;
-
-/** A stop name becomes a file name. */
-const STOP_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 const KEY_LABELS: Record<string, string> = {
 	Control: 'Ctrl',
@@ -617,8 +625,8 @@ export async function runSide(options: RunOptions): Promise<Timeline> {
 				}
 				const t = at();
 				const boxes = await boxesOf(stopOptions.highlight);
-				const still = `stops/${name}.webp`;
-				const aria = `aria/${name}.txt`;
+				const still = stillOf(name);
+				const aria = ariaOf(name);
 				const masks = [
 					...[...(script.mask ?? []), ...(options.mask ?? [])].map(selector =>
 						page.locator(selector)

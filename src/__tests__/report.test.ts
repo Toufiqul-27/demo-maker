@@ -1,4 +1,7 @@
-import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
+import { copyFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { chromium, type Browser, type Page } from 'playwright';
@@ -7,8 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import { runSide } from '../recorder.ts';
 import { buildReport, type ReportData, stopOrder, writeShare } from '../report.ts';
 import type { DemoScript } from '../script.ts';
-import { stopsOf, type Timeline } from '../timeline.ts';
+import { ariaOf, stillOf, stopsOf, type Timeline } from '../timeline.ts';
 import { startServer } from './fixtures/server.ts';
+import { covered, saveCovered } from './playerCoverage.ts';
 import { tempDirs } from './tempDir.ts';
 
 const tempDir = tempDirs();
@@ -59,7 +63,10 @@ beforeAll(async () => {
 	browser = await chromium.launch();
 }, 240_000);
 
-afterAll(() => browser?.close());
+afterAll(async () => {
+	await saveCovered();
+	await browser?.close();
+});
 
 const reportData = (): ReportData => {
 	const html = readFileSync(report, 'utf8');
@@ -68,7 +75,7 @@ const reportData = (): ReportData => {
 };
 
 const open = async (realTime = false): Promise<Page> => {
-	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	const page = await covered(await browser.newPage({ viewport: { width: 1400, height: 900 } }));
 	await page.goto(`file://${report}`);
 	await page
 		.locator('video')
@@ -230,7 +237,7 @@ describe('player', () => {
 	}, 60_000);
 
 	it('goes on when the browser drops a play after a caption hold', async () => {
-		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+		const page = await covered(await browser.newPage({ viewport: { width: 1400, height: 900 } }));
 		// Drop the first play() that comes after a caption hold, as a browser can
 		// when a seek is still pending.
 		await page.addInitScript(() => {
@@ -261,7 +268,7 @@ describe('player', () => {
 	}, 60_000);
 
 	it('plays from the start to the end with no seek', async () => {
-		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+		const page = await covered(await browser.newPage({ viewport: { width: 1400, height: 900 } }));
 		await page.addInitScript(() => {
 			(window as unknown as { seeks: number }).seeks = 0;
 			document.addEventListener(
@@ -348,7 +355,7 @@ describe('player', () => {
 		expect(html).not.toContain('only-after');
 		expect(html).not.toContain('stops/');
 		expect(html).not.toContain('status.js');
-		const page = await browser.newPage();
+		const page = await covered(await browser.newPage());
 		await page.goto(`file://${path.join(share, 'index.html')}`);
 		await expect(page.locator('.rows').count()).resolves.toBe(0);
 		await expect(page.locator('main').count()).resolves.toBe(1);
@@ -418,7 +425,7 @@ describe('player', () => {
 		const copy = tempDir('demo-report-last-pause-');
 		cpSync(runDir, copy, { recursive: true });
 		const file = await buildReport({ runDir: copy, overrides: { done: { pause: true } } });
-		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+		const page = await covered(await browser.newPage({ viewport: { width: 1400, height: 900 } }));
 		await page.goto(`file://${file}`);
 		await page.getByRole('button', { name: 'done' }).click();
 		await page.getByRole('button', { name: 'Play' }).click();
@@ -470,7 +477,7 @@ describe('player', () => {
 	}, 60_000);
 
 	it('opens at the step that the link names, and links to the step it shows', async () => {
-		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+		const page = await covered(await browser.newPage({ viewport: { width: 1400, height: 900 } }));
 		await page.goto(`file://${report}#step-2`);
 		const loaded = page.getByRole('button', { name: 'loaded', exact: true });
 		await loaded.and(page.locator('.current')).waitFor();
@@ -497,7 +504,7 @@ describe('player', () => {
 			hasTouch: true,
 			isMobile: true,
 		});
-		const page = await context.newPage();
+		const page = await covered(await context.newPage());
 		await page.goto(`file://${report}`);
 		const layout = await page.evaluate(() => ({
 			sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -515,6 +522,7 @@ describe('player', () => {
 		);
 		await page.locator('.caption .hint .touch').first().waitFor();
 		await expect(page.locator('.caption .hint:not([hidden])').count()).resolves.toBe(1);
+		await saveCovered();
 		await context.close();
 	}, 60_000);
 
@@ -622,13 +630,21 @@ describe('player', () => {
 		const file = path.join(copy, 'demo', 'timeline.json');
 		const many = JSON.parse(readFileSync(file, 'utf8')) as Timeline;
 		const [first] = stopsOf(many);
-		const steps = Array.from({ length: 16 }, (_, i) => ({
-			...first,
-			name: `step-${i + 1}`,
-			t: Math.round((many.duration * (i + 1)) / 17),
-			pause: false,
-			caption: i === 1 ? undefined : `Caption ${i + 1}`,
-		}));
+		const steps = Array.from({ length: 16 }, (_, i) => {
+			const name = `step-${i + 1}`;
+			// Each stop has its own still and snapshot, as the recorder names them.
+			copyFileSync(path.join(copy, 'demo', first.still), path.join(copy, 'demo', stillOf(name)));
+			copyFileSync(path.join(copy, 'demo', first.aria), path.join(copy, 'demo', ariaOf(name)));
+			return {
+				...first,
+				name,
+				still: stillOf(name),
+				aria: ariaOf(name),
+				t: Math.round((many.duration * (i + 1)) / 17),
+				pause: false,
+				caption: i === 1 ? undefined : `Caption ${i + 1}`,
+			};
+		});
 		many.events = [...many.events.filter(event => event.type !== 'stop'), ...steps].sort(
 			(a, b) => a.t - b.t
 		);
@@ -641,7 +657,7 @@ describe('player', () => {
 			isMobile: true,
 		});
 		for (const url of [report, shared]) {
-			const page = await context.newPage();
+			const page = await covered(await context.newPage());
 			await page.goto(`file://${url}#step-16`);
 			await expect
 				.poll(() => page.locator('.segment').nth(15).getAttribute('aria-current'))
@@ -656,7 +672,7 @@ describe('player', () => {
 			expect(layout).toEqual({ sideways: 0, clipped: 0, transcript: 16 });
 			await page.close();
 		}
-		const share = await context.newPage();
+		const share = await covered(await context.newPage());
 		await share.goto(`file://${shared}`);
 		const names = await share
 			.locator('.segment')
@@ -668,6 +684,7 @@ describe('player', () => {
 		}
 		expect(names[1]).toEqual(['2', 'Step 2']);
 		await expect(share.locator('.segment').nth(1).getAttribute('data-tip')).resolves.toBe('Step 2');
+		await saveCovered();
 		await context.close();
 	}, 60_000);
 });

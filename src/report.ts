@@ -1,12 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	copyFileSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 
 import { diffStills, diffText, type TextDiff } from './diff.ts';
 import { readRgba, writeWebp } from './media.ts';
-import { readRunInfo, type RunInfo, writeRunInfo } from './run.ts';
-import { type FailEvent, type StopEvent, stopsOf, type Timeline } from './timeline.ts';
+import { fileIn, readRunInfo, type RunInfo, writeReplacing, writeRunInfo } from './run.ts';
+import {
+	type Box,
+	type FailEvent,
+	readTimelineFile,
+	type StopEvent,
+	stopsOf,
+	type Timeline,
+	type TimelineEvent,
+} from './timeline.ts';
 
 /** Changes to stops after a run, keyed by stop name. No new recording is needed. */
 export type StopOverrides = Record<
@@ -69,7 +88,7 @@ export interface ReportData {
 
 const readTimeline = (dir: string): Timeline | undefined => {
 	const file = path.join(dir, 'timeline.json');
-	return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Timeline) : undefined;
+	return existsSync(file) ? readTimelineFile(file) : undefined;
 };
 
 /**
@@ -166,6 +185,10 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 	}
 	const run: RunInfo = readRunInfo(runDir);
 	const reportDir = path.join(runDir, 'report');
+	// A symlinked report folder would send the deletes and writes below elsewhere.
+	if (existsSync(reportDir) && lstatSync(reportDir).isSymbolicLink()) {
+		throw new Error(`${reportDir} is a symlink: a report is written only inside its run`);
+	}
 	// A diff image of an older build would stay beside the new ones.
 	rmSync(path.join(reportDir, 'diff'), { recursive: true, force: true });
 	mkdirSync(path.join(reportDir, 'diff'), { recursive: true });
@@ -213,9 +236,9 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 			}
 			const noise = noiseStops.get(name);
 			const pixels = diffStills(
-				await readRgba(path.join(runDir, 'before', was.still)),
-				await readRgba(path.join(runDir, 'after', now.still)),
-				noise ? await readRgba(path.join(runDir, 'before2', noise.still)) : undefined
+				await readRgba(fileIn(runDir, path.join('before', was.still))),
+				await readRgba(fileIn(runDir, path.join('after', now.still))),
+				noise ? await readRgba(fileIn(runDir, path.join('before2', noise.still))) : undefined
 			);
 			let image: string | undefined;
 			if (pixels.overlay && pixels.changed > 0) {
@@ -223,10 +246,10 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 				await writeWebp(path.join(reportDir, image), pixels.overlay);
 			}
 			const aria = diffText(
-				readFileSync(path.join(runDir, 'before', was.aria), 'utf8'),
-				readFileSync(path.join(runDir, 'after', now.aria), 'utf8'),
+				readFileSync(fileIn(runDir, path.join('before', was.aria)), 'utf8'),
+				readFileSync(fileIn(runDir, path.join('after', now.aria)), 'utf8'),
 				1,
-				noise ? readFileSync(path.join(runDir, 'before2', noise.aria), 'utf8') : undefined
+				noise ? readFileSync(fileIn(runDir, path.join('before2', noise.aria)), 'utf8') : undefined
 			);
 			const changed = pixels.changed > 0 || aria.added + aria.removed > 0;
 			rows.push({
@@ -253,8 +276,52 @@ export async function buildReport(options: BuildOptions): Promise<string> {
 		createdAt: new Date().toISOString(),
 	};
 	const file = path.join(reportDir, 'index.html');
-	writeFileSync(file, reportHtml(data));
+	writeReplacing(file, reportHtml(data));
 	return file;
+}
+
+const boxesOf = (boxes: Box[]): Box[] => boxes.map(({ x, y, w, h }) => ({ x, y, w, h }));
+
+/**
+ * An event as the share page holds it: only the fields that the player draws.
+ * A failure, a reason, a still, a snapshot, a stop's own name and an unknown
+ * event stay out, and so does a field that a later version adds until it is
+ * named here.
+ */
+function publicEvent(event: TimelineEvent, alias: Map<string, string>): TimelineEvent | undefined {
+	switch (event.type) {
+		case 'cursor':
+		case 'down':
+		case 'up':
+			return { type: event.type, t: event.t, x: event.x, y: event.y };
+		case 'key':
+			return { type: 'key', t: event.t, label: event.label };
+		case 'idle':
+			return { type: 'idle', t: event.t, until: event.until };
+		case 'say':
+			return {
+				type: 'say',
+				t: event.t,
+				until: event.until,
+				text: event.text,
+				boxes: boxesOf(event.boxes),
+				hold: event.hold,
+			};
+		case 'stop':
+			return {
+				type: 'stop',
+				t: event.t,
+				name: alias.get(event.name) ?? 's',
+				wait: event.wait,
+				pause: event.pause,
+				caption: event.caption,
+				boxes: boxesOf(event.boxes),
+				still: '',
+				aria: '',
+			};
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -295,29 +362,33 @@ export function writeShare(
 	const alias = new Map(data.rows.map((row, i) => [row.name, `s${i + 1}`]));
 	const sides = data.sides.map(side => {
 		const video = `${side.name}.mp4`;
-		const source = path.join(runDir, side.name, side.timeline.video);
+		const source = path.join(runDir, side.name, side.timeline.video ?? 'video.mp4');
 		// A side that failed before its first frame has no clip; its failure is the news.
 		if (existsSync(source)) {
-			copyFileSync(source, path.join(shareDir, video));
+			copyFileSync(fileIn(runDir, path.relative(runDir, source)), path.join(shareDir, video));
 		}
-		const events = side.timeline.events
-			.filter(event => event.type !== 'fail')
-			.map(event =>
-				event.type === 'stop'
-					? {
-							...event,
-							name: alias.get(event.name) ?? event.name,
-							reason: undefined,
-							still: '',
-							aria: '',
-						}
-					: event
-			);
-		return {
-			name: side.name,
+		const events = side.timeline.events.flatMap(event => {
+			const shared = publicEvent(event, alias);
+			return shared ? [shared] : [];
+		});
+		// Only the fields the player needs: a new field of the timeline stays out
+		// of the public page until it is named here.
+		const { version, title, viewport, device, size, realTime, start, duration } = side.timeline;
+		const timeline: Timeline = {
+			version,
+			title,
+			side: side.name,
+			baseUrl: '',
+			viewport,
+			device,
+			size,
+			realTime,
+			start,
+			duration,
 			video,
-			timeline: { ...side.timeline, baseUrl: '', side: side.name, events },
+			events,
 		};
+		return { name: side.name, video, timeline };
 	});
 	const share: ReportData = {
 		title: data.title,
@@ -342,8 +413,8 @@ const playerDir = path.join(import.meta.dirname, 'player');
 
 export const escapeHtml = (text: string) =>
 	text.replace(
-		/[&<>"]/g,
-		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!
+		/[&<>"']/g,
+		char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!
 	);
 
 export function reportHtml(data: ReportData): string {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 // For each dependency, pnpm and each pinned action: the newest stable version
 // that is at least 7 days old, next to the version in use. pnpm-workspace.yaml
 // refuses a younger npm version, and Dependabot waits as long; this shows what

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 nascosto and the demo-maker contributors
+
 # Writes the files that the GitHub release of a version carries: the tarball
 # that npm serves, and the SLSA provenance that npm signed when the release
 # workflow published it, as a Sigstore bundle and as an in-toto envelope.

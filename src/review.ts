@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import {
 	existsSync,
 	mkdirSync,
@@ -12,8 +15,16 @@ import path from 'node:path';
 import { gallery } from './gallery.ts';
 import { type TabEntry, tabsPage } from './pages.ts';
 import { buildReport, type StopOverrides, writeShare } from './report.ts';
-import { failuresOf, type FoundRun, latestRuns, readOverrides, scriptOf } from './run.ts';
-import type { Timeline } from './timeline.ts';
+import {
+	failuresOf,
+	type FoundRun,
+	latestRuns,
+	readOverrides,
+	removeOwn,
+	scriptOf,
+	writeReplacing,
+} from './run.ts';
+import { readTimelineFile } from './timeline.ts';
 
 /** A pair of screenshot folders for a review's gallery. */
 export interface GallerySource {
@@ -34,7 +45,7 @@ function titleOf(run: FoundRun): string {
 	for (const side of ['after', 'demo', 'before']) {
 		const file = path.join(run.dir, side, 'timeline.json');
 		if (existsSync(file)) {
-			return (JSON.parse(readFileSync(file, 'utf8')) as Timeline).title;
+			return readTimelineFile(file).title;
 		}
 	}
 	return path.basename(run.dir);
@@ -95,26 +106,40 @@ export async function buildReview(options: {
 			src: linkFrom(folder, page),
 		});
 	}
-	writeFileSync(out, tabsPage({ title: options.title ?? pageTitle(entries, 'Review'), entries }));
+	writeReplacing(out, tabsPage({ title: options.title ?? pageTitle(entries, 'Review'), entries }));
 	return out;
 }
 
 /** What a share folder holds: a folder that holds other things is refused. */
 const SHARE_MARK = '.demo-share';
 
+/** Marks a share stage that this tool made, so a leftover one can go. */
+const STAGE_MARK = '.demo-stage';
+
+/** What share writes at the top of its folder: the page and a folder for each part. */
+const SHARED = /^(?:index\.html|[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+
 /**
  * The names in a share folder's mark, or none. One read with no check before
- * it: the file could change between a check and the read.
+ * it: the file could change between a check and the read. A name that share
+ * does not write is refused: share deletes each name, and the mark could come
+ * from someone else.
  */
 function listIn(file: string): string[] {
+	let names: string[];
 	try {
-		return readFileSync(file, 'utf8').split('\n').filter(Boolean);
+		names = readFileSync(file, 'utf8').split('\n').filter(Boolean);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
 			return [];
 		}
 		throw error;
 	}
+	const bad = names.filter(name => !SHARED.test(name));
+	if (bad.length > 0) {
+		throw new Error(`${file} names ${bad.join(', ')}, which share does not write`);
+	}
+	return names;
 }
 
 /**
@@ -146,16 +171,19 @@ export function buildShare(options: {
 	}
 	// Built beside the folder first: a failure leaves the last page as it was.
 	const stage = `${out}.new`;
-	rmSync(stage, { recursive: true, force: true });
+	// A stage that 0.4.1 left has no mark, but holds only what share writes.
+	removeOwn(stage, STAGE_MARK, entries => entries.every(name => SHARED.test(name)));
 	mkdirSync(stage, { recursive: true });
+	writeFileSync(path.join(stage, STAGE_MARK), '');
 	const entries = runs.map(run => {
 		const part = run.info.part ?? '';
 		const size = run.info.size ?? 'laptop';
-		const page = writeShare(
-			run.dir,
-			path.join(stage, part || 'main', size),
-			readOverrides(undefined, scriptOf(run.dir))
-		);
+		const folder = path.join(stage, part || 'main', size);
+		// readRunInfo checked both names; this holds if a check is ever lost.
+		if (path.relative(stage, folder).split(path.sep).includes('..')) {
+			throw new Error(`${run.dir}: its part and size lead outside the share folder`);
+		}
+		const page = writeShare(run.dir, folder, readOverrides(undefined, scriptOf(run.dir)));
 		return { part, label: titleOf(run), size, src: linkFrom(stage, page) };
 	});
 	writeFileSync(
@@ -166,7 +194,7 @@ export function buildShare(options: {
 	mkdirSync(out, { recursive: true });
 	const markFile = path.join(out, SHARE_MARK);
 	const earlier = listIn(markFile);
-	const written = readdirSync(stage);
+	const written = readdirSync(stage).filter(name => name !== STAGE_MARK);
 	for (const name of new Set([...earlier, ...written])) {
 		rmSync(path.join(out, name), { recursive: true, force: true });
 	}
@@ -174,6 +202,6 @@ export function buildShare(options: {
 		renameSync(path.join(stage, name), path.join(out, name));
 	}
 	rmSync(stage, { recursive: true, force: true });
-	writeFileSync(markFile, `${written.join('\n')}\n`);
+	writeReplacing(markFile, `${written.join('\n')}\n`);
 	return { page: path.join(out, 'index.html'), left };
 }

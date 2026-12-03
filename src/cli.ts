@@ -1,5 +1,8 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -8,7 +11,7 @@ import { gallery } from './gallery.ts';
 import type { Codec } from './media.ts';
 import { runSide, sizeOfRun, snapshot } from './recorder.ts';
 import { buildReview, buildShare, type GallerySource } from './review.ts';
-import { failuresOf, isRunFolder, SIDES, settleRun, startRun } from './run.ts';
+import { failuresOf, isRunFolder, NAME, removeOwn, SIDES, settleRun, startRun } from './run.ts';
 import type { DemoScript, Device } from './script.ts';
 import { scriptSizes, type Size, sizesOf } from './sizes.ts';
 import { stopsOf, type Timeline } from './timeline.ts';
@@ -102,8 +105,6 @@ const COMMANDS = new Set(Object.keys(FLAGS));
 /** What a run folder holds. A run replaces the folder, so it may hold nothing else. */
 const RUN_ENTRIES = new Set([...SIDES, 'source.json']);
 
-const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
 /** The `--codec` value, checked. */
 export function codecOf(value: string | undefined): Codec {
 	if (value !== undefined && value !== 'av1' && value !== 'h264') {
@@ -182,7 +183,7 @@ async function recordRun(options: {
 	const { script, runDir, size } = options;
 	// The run records beside the old one, which stays until this one is done.
 	const stage = `${runDir}.new`;
-	rmSync(stage, { recursive: true, force: true });
+	removeOwn(stage, 'source.json');
 	startRun(stage, options.scriptFile, {
 		part: options.part,
 		size: size.name,

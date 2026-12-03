@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 nascosto and the demo-maker contributors
+
 import type { Rgba } from './media.ts';
 
 /** Per-channel tolerance, so antialiasing does not count as a change. */

@@ -1,6 +1,7 @@
 # @slickrock/demo-maker
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nascosto/demo-maker/badge)](https://scorecard.dev/viewer/?uri=github.com/nascosto/demo-maker)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17415/badge)](https://www.bestpractices.dev/projects/17415)
 
 Records a scripted walk through a web app as a clip that a person can follow.
 A new feature gets one clip. A change gets a before run and an after run of the
