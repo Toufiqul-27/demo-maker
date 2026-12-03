@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 nascosto and the demo-maker contributors
 
-import { renameSync } from 'node:fs';
+import { existsSync, renameSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { concatPath, encodeFrames, run, videoDuration } from '../media.ts';
+import { concatPath, encodeFrames, readRgba, run, videoDuration, writeWebp } from '../media.ts';
 import { tempDirs } from './tempDir.ts';
 
 const tempDir = tempDirs();
@@ -124,5 +124,16 @@ describe('run', () => {
 
 	it('fails when a signal stops the tool, as the OOM killer does', async () => {
 		await expect(run('sh', ['-c', 'kill -9 $$'])).rejects.toThrow('sh was stopped by SIGKILL');
+	});
+});
+
+describe('writeWebp', () => {
+	it('writes to a relative name that starts with a dash, as a file and not an option', async () => {
+		const dir = tempDir('demo-media-');
+		vi.spyOn(process, 'cwd').mockReturnValue(dir);
+		await writeWebp('-still.webp', { width: 2, height: 1, data: new Uint8Array(8).fill(255) });
+		vi.mocked(process.cwd).mockRestore();
+		expect(existsSync(path.join(dir, '-still.webp'))).toBe(true);
+		expect((await readRgba(path.join(dir, '-still.webp'))).width).toBe(2);
 	});
 });

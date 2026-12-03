@@ -22,15 +22,17 @@ fi
 
 name="$(node -p 'require("./package.json").name')"
 registry="https://registry.npmjs.org"
-# The registry can lag a minute behind a publish.
+# The registry can lag minutes behind a publish: v0.4.2 was still a 404 two
+# minutes after it. Up to 10 minutes for each file here.
 fetch() {
 	local url="$1" file="$2"
-	for attempt in 1 2 3 4 5 6; do
+	local attempts=30
+	for ((attempt = 1; attempt <= attempts; attempt++)); do
 		if curl -fsSL --proto '=https' "$url" -o "$file"; then
 			return 0
 		fi
 		echo "attempt $attempt failed: $url" >&2
-		if ((attempt < 6)); then
+		if ((attempt < attempts)); then
 			sleep 20
 		fi
 	done

@@ -88,7 +88,8 @@ export async function writeWebp(file: string, image: Rgba | Uint8Array) {
 			'4',
 			'-frames:v',
 			'1',
-			file,
+			// Absolute: a relative name could start with `-` and read as an option.
+			path.resolve(file),
 		],
 		image instanceof Uint8Array ? image : image.data
 	);
